@@ -1,6 +1,52 @@
 {% load i18n %}
+<link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet">
+<style>
+  /* Widen every multi-line editor field to fill the available width. The AI
+     prompt is excluded — it is sized explicitly below. */
+  #settings-tab textarea.setting-input:not(.ai-prompt) { width: 100%; box-sizing: border-box; }
+
+  /* AI generation: full-width title, full-width prompt, brand button on its own
+     line below. Button follows the Blend-ed design system (solid brand blue,
+     9px radius, Inter, Remix line icon). */
+  #ai-generation-section .ai-gen-wrap { display: block; padding: 4px 0; }
+  #ai-generation-section .ai-gen-title { display: block; width: 100%; margin-bottom: 8px; }
+  #ai-generation-section .ai-prompt { width: 100%; min-height: 64px; box-sizing: border-box; }
+  #ai-generation-section .ai-generate-row { margin-top: 10px; }
+  #ai-generation-section .ai-generate-btn {
+    -webkit-appearance: none; appearance: none;
+    display: inline-flex; align-items: center; gap: 7px;
+    background: #3358F2; color: #ffffff; border: none; border-radius: 9px;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 14px; font-weight: 500; line-height: 1;
+    padding: 10px 18px; cursor: pointer;
+    transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #ai-generation-section .ai-generate-btn:hover { background: #2C4DD5; }
+  #ai-generation-section .ai-generate-btn:active { background: #243FB0; }
+  #ai-generation-section .ai-generate-icon { font-size: 16px; line-height: 1; }
+  #ai-generation-section .ai-generate-result {
+    display: none; margin-top: 12px; padding: 12px; border-radius: 9px; font-size: 0.9em;
+  }
+</style>
 <div class="wrapper-comp-settings is-active editor-with-buttons" id="settings-tab">
   <ul class="list-input settings-list">
+    {% if ai_enabled %}
+    {# ── AI Content Generation ── #}
+    <li class="field comp-setting-entry is-set" id="ai-generation-section">
+      <div class="ai-gen-wrap">
+        <label class="label setting-label ai-gen-title" for="ai-prompt">{% trans "Generate with AI" %}</label>
+        <textarea class="input setting-input ai-prompt" id="ai-prompt" rows="3" placeholder="{% trans 'e.g. A multiple choice quiz about the water cycle with 4 questions, each with 4 answer options...' %}"></textarea>
+        <div class="ai-generate-row">
+          <button type="button" id="ai-generate-btn" class="ai-generate-btn">
+            <i class="ri-sparkling-2-line ai-generate-icon" aria-hidden="true"></i>
+            <span class="ai-generate-label">{% trans "Generate" %}</span>
+          </button>
+        </div>
+        <div id="ai-generate-result" class="ai-generate-result"></div>
+      </div>
+    </li>
+    {% endif %}
+
     <li class="field comp-setting-entry is-set">
       <div class="wrapper-comp-setting">
         <label class="label setting-label" for="xb_display_name">{% trans "Display Name" %}</label>
@@ -12,7 +58,7 @@
     <li class="field comp-setting-entry is-set">
       <div class="wrapper-comp-setting">
         <label class="label setting-label" for="xb_html_content">{% trans "HTML Content" %}</label>
-        <textarea class="input setting-input" name="xb_html_content" id="xb_html_content" rows="10">{{ html_content }}</textarea>
+        <textarea class="input setting-input" name="xb_html_content" id="xb_html_content" rows="16">{{ html_content }}</textarea>
       </div>
       <span class="tip setting-help">{% trans "Enter the HTML content that will be rendered in the interactive block" %}</span>
     </li>
@@ -20,7 +66,7 @@
     <li class="field comp-setting-entry is-set">
       <div class="wrapper-comp-setting">
         <label class="label setting-label" for="xb_css_content">{% trans "CSS Styles" %}</label>
-        <textarea class="input setting-input" name="xb_css_content" id="xb_css_content" rows="10">{{ css_content }}</textarea>
+        <textarea class="input setting-input" name="xb_css_content" id="xb_css_content" rows="16">{{ css_content }}</textarea>
       </div>
       <span class="tip setting-help">{% trans "Enter CSS styles for your interactive content" %}</span>
     </li>
@@ -28,7 +74,7 @@
     <li class="field comp-setting-entry is-set">
       <div class="wrapper-comp-setting">
         <label class="label setting-label" for="xb_js_content">{% trans "JavaScript Code" %}</label>
-        <textarea class="input setting-input" name="xb_js_content" id="xb_js_content" rows="10">{{ js_content }}</textarea>
+        <textarea class="input setting-input" name="xb_js_content" id="xb_js_content" rows="16">{{ js_content }}</textarea>
       </div>
       <span class="tip setting-help">{% trans "Enter JavaScript code for interactivity. Use submitInteraction(data) to send data to the XBlock" %}</span>
     </li>

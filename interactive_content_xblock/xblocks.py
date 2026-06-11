@@ -15,6 +15,8 @@ from .views import InteractiveContentXBlockViewMixin
 
 @XBlock.wants('user')
 @XBlock.wants('i18n')
+@XBlock.wants('settings')
+@XBlock.wants('studio_user_permissions')
 class InteractiveContentXBlock(
         InteractiveContentXBlockModelMixin,
         InteractiveContentXBlockViewMixin,
@@ -95,4 +97,4 @@ class InteractiveContentXBlock(
                 </js_content>
                 </interactive_content_xblock>
              """),
-        ] 
+        ]

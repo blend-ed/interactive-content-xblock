@@ -182,7 +182,11 @@ class InteractiveContentXBlockModelMixin(object):
         if user_service:
             user = user_service.get_current_user()
             if user:
-                return user.opt_attrs.get('edx-platform.is_staff', False)
+                # The platform's DjangoXBlockUserService exposes the staff flag
+                # under this exact opt-attr key (xblock_django.constants
+                # ATTR_KEY_USER_IS_STAFF); the earlier 'edx-platform.is_staff'
+                # never matched and always read as False.
+                return user.opt_attrs.get('edx-platform.user_is_staff', False)
         # In workbench and similar settings, always return true
         return True
 
@@ -196,4 +200,4 @@ class InteractiveContentXBlockModelMixin(object):
         """
         Return the maximum possible score
         """
-        return self.weight 
+        return self.weight

@@ -7,6 +7,10 @@ function StudioView(runtime, element) {
 
     window.addEventListener('message', function(event) {
         if (!event.data || event.data.type !== 'studio-test-grading') return;
+        // Only accept grading messages from this block's own preview iframe, not
+        // from any other frame on the page.
+        var previewFrame = $(element).find('#test-preview-iframe')[0];
+        if (!previewFrame || event.source !== previewFrame.contentWindow) return;
         var data = event.data.payload;
         var weight = parseInt($(element).find('input[name=xb_weight]').val()) || 1;
         var config = buildCorrectAnswersJSON();
@@ -63,6 +67,32 @@ function StudioView(runtime, element) {
     });
     $(element).find('#xb_auto_grade_enabled').on('change', updateGradingSectionVisibility);
 
+    // ── Grading form: apply a correct_answers config to the form widgets ──
+
+    function applyGradingConfig(data) {
+        data = data || {};
+
+        $(element).find('#xb_correct_feedback').val(data.correct_feedback || '');
+        $(element).find('#xb_incorrect_feedback').val(data.incorrect_feedback || '');
+        $(element).find('#grading-fields-list').empty();
+
+        if (data.fields && typeof data.fields === 'object' && Object.keys(data.fields).length > 0) {
+            $(element).find('#xb_grading_mode').val('multi');
+            $.each(data.fields, function(name, value) {
+                addFieldRow(name, value);
+            });
+            $(element).find('#xb_single_answer').val('');
+        } else if (data.answer !== undefined && data.answer !== '') {
+            $(element).find('#xb_grading_mode').val('single');
+            $(element).find('#xb_single_answer').val(data.answer);
+        } else {
+            $(element).find('#xb_grading_mode').val('none');
+            $(element).find('#xb_single_answer').val('');
+        }
+
+        updateGradingSectionVisibility();
+    }
+
     // ── Grading form: init from existing JSON ──
 
     (function initGradingForm() {
@@ -71,23 +101,7 @@ function StudioView(runtime, element) {
         if (raw) {
             try { data = JSON.parse(raw); } catch (e) { /* leave empty */ }
         }
-
-        $(element).find('#xb_correct_feedback').val(data.correct_feedback || '');
-        $(element).find('#xb_incorrect_feedback').val(data.incorrect_feedback || '');
-
-        if (data.fields && typeof data.fields === 'object' && Object.keys(data.fields).length > 0) {
-            $(element).find('#xb_grading_mode').val('multi');
-            $.each(data.fields, function(name, value) {
-                addFieldRow(name, value);
-            });
-        } else if (data.answer !== undefined && data.answer !== '') {
-            $(element).find('#xb_grading_mode').val('single');
-            $(element).find('#xb_single_answer').val(data.answer);
-        } else {
-            $(element).find('#xb_grading_mode').val('none');
-        }
-
-        updateGradingSectionVisibility();
+        applyGradingConfig(data);
     })();
 
     // ── Grading form: build JSON from form fields ──
@@ -190,15 +204,20 @@ function StudioView(runtime, element) {
 
         if (!htmlContent.trim()) return '';
 
+        // Prevent a literal closing tag inside author/AI CSS or JS from breaking
+        // out of the <style>/<script> element and corrupting the preview markup.
+        var safeCss = cssContent.replace(/<\/(style)/gi, '<\\/$1');
+        var safeJs = jsContent.replace(/<\/(script)/gi, '<\\/$1');
+
         return '<!DOCTYPE html><html><head>' +
-            '<style>' + cssContent + '</style>' +
+            '<style>' + safeCss + '</style>' +
             '</head><body>' +
             htmlContent +
             '<script>' +
             'window.submitInteraction = function(data) {' +
                 'window.parent.postMessage({ type: "studio-test-grading", payload: data }, "*");' +
             '};' +
-            jsContent +
+            safeJs +
             '<\/script>' +
             '</body></html>';
     }
@@ -251,12 +270,16 @@ function StudioView(runtime, element) {
             $(element).find('.grading-field-row').each(function() {
                 var fieldName = $(this).find('.grading-field-name').val().trim();
                 if (fieldName) {
-                    container.append(
-                        '<div style="display:flex;gap:8px;margin-bottom:4px;align-items:center;">' +
-                          '<label class="label setting-label" style="font-size:0.85em;min-width:120px;margin:0;">' + fieldName + '</label>' +
-                          '<input class="input setting-input test-multi-input" type="text" data-field="' + fieldName + '" placeholder="Test value..." style="flex:1;" />' +
-                        '</div>'
-                    );
+                    // Build with DOM setters, not string concatenation: field names
+                    // can originate from AI output and must be treated as untrusted.
+                    var row = $('<div style="display:flex;gap:8px;margin-bottom:4px;align-items:center;"></div>');
+                    $('<label class="label setting-label" style="font-size:0.85em;min-width:120px;margin:0;"></label>')
+                        .text(fieldName)
+                        .appendTo(row);
+                    $('<input class="input setting-input test-multi-input" type="text" placeholder="Test value..." style="flex:1;" />')
+                        .attr('data-field', fieldName)
+                        .appendTo(row);
+                    container.append(row);
                 }
             });
             if (container.children().length === 0) {
@@ -304,7 +327,7 @@ function StudioView(runtime, element) {
 
         if (errorMsg) {
             container.css({ background: '#fff3cd', border: '1px solid #ffc107', color: '#856404' });
-            container.html('<strong>Error:</strong> ' + errorMsg);
+            container.html('<strong>Error:</strong> ' + escapeText(errorMsg));
             container.show();
             return;
         }
@@ -325,13 +348,97 @@ function StudioView(runtime, element) {
         }
 
         if (result.feedback) {
-            html += '<div style="margin-top:6px;">Feedback: <em>' + result.feedback + '</em></div>';
+            // result.feedback can originate from AI-authored metadata or from
+            // data.feedback posted by the (AI-authored) JS running in the preview
+            // iframe — treat it as untrusted and escape before injecting.
+            html += '<div style="margin-top:6px;">Feedback: <em>' + escapeText(result.feedback) + '</em></div>';
         }
 
         container.css({ background: bg, border: '1px solid ' + border, color: color });
         container.html(html);
         container.show();
     }
+
+    // ── AI Content Generation ──
+
+    var aiGenerating = false;
+
+    function showAIResult(kind, html) {
+        var container = $(element).find('#ai-generate-result');
+        var styles = {
+            success: { background: '#d4edda', border: '1px solid #28a745', color: '#155724' },
+            error: { background: '#f8d7da', border: '1px solid #dc3545', color: '#721c24' },
+            info: { background: '#e7f1ff', border: '1px solid #007bff', color: '#0b3e83' }
+        };
+        container.css(styles[kind] || styles.info);
+        container.html(html);
+        container.show();
+    }
+
+    function escapeText(text) {
+        return $('<div/>').text(text || '').html();
+    }
+
+    function applyAIResult(response) {
+        $(element).find('textarea[name=xb_html_content]').val(response.html_content || '');
+        $(element).find('textarea[name=xb_css_content]').val(response.css_content || '');
+        $(element).find('textarea[name=xb_js_content]').val(response.js_content || '');
+        if (response.display_name) {
+            $(element).find('input[name=xb_display_name]').val(response.display_name);
+        }
+
+        var correctAnswers = response.correct_answers || {};
+        $(element).find('#xb_auto_grade_enabled').val(response.auto_grade_enabled ? '1' : '0');
+        $(element).find('#xb_correct_answers').val(JSON.stringify(correctAnswers));
+        applyGradingConfig(correctAnswers);
+    }
+
+    $(element).find('#ai-generate-btn').on('click', function(e) {
+        e.preventDefault();
+        if (aiGenerating) return;
+
+        var prompt = $(element).find('#ai-prompt').val().trim();
+        if (!prompt) {
+            showAIResult('error', '<strong>Error:</strong> Please describe the content you want to generate.');
+            return;
+        }
+
+        var payload = { prompt: prompt };
+
+        var btn = $(this);
+        var labelEl = btn.find('.ai-generate-label');
+        var originalLabel = labelEl.length ? labelEl.text() : btn.text();
+        aiGenerating = true;
+        if (labelEl.length) { labelEl.text('Generating…'); } else { btn.text('Generating…'); }
+        btn.css({ 'pointer-events': 'none', opacity: 0.6 });
+        showAIResult('info', 'Generating content — this can take up to a minute…');
+
+        $.ajax({
+            type: 'POST',
+            url: runtime.handlerUrl(element, 'generate_with_ai'),
+            data: JSON.stringify(payload),
+            contentType: 'application/json',
+            success: function(response) {
+                if (response.status === 'ok') {
+                    applyAIResult(response);
+                    showAIResult('success',
+                        '<strong>Content generated.</strong> Review the fields below, ' +
+                        'try it in Test Grading, then click Save. Not happy? Adjust your ' +
+                        'description and generate again.');
+                } else {
+                    showAIResult('error', '<strong>Generation failed:</strong> ' + escapeText(response.message));
+                }
+            },
+            error: function(xhr, status, error) {
+                showAIResult('error', '<strong>Request failed:</strong> ' + escapeText(error || status));
+            },
+            complete: function() {
+                aiGenerating = false;
+                if (labelEl.length) { labelEl.text(originalLabel); } else { btn.text(originalLabel); }
+                btn.css({ 'pointer-events': '', opacity: '' });
+            }
+        });
+    });
 
     // ── Save handler ──
 

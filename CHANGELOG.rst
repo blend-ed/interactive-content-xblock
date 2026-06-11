@@ -14,7 +14,58 @@ Change Log
 Unreleased
 **********
 
-*
+Added
+=====
+
+* **AI content generation in the Studio editor** (opt-in). When the platform
+  configures ``XBLOCK_SETTINGS["InteractiveContentXBlock"]["ai"]``, the Studio
+  editor shows a "Generate with AI" section: describe the interactive content
+  you need and the HTML, CSS, JavaScript and grading fields are filled in for
+  review. Supports refining the current content and unlimited regeneration —
+  nothing is persisted until Save. The LLM is reached over plain HTTP against
+  any OpenAI-compatible endpoint (no AI SDK dependency), or through an optional
+  ``provider`` callable for deployments with their own AI stack. On platforms
+  without the configuration the editor is unchanged and no AI code runs.
+* ``requests`` added as an explicit base requirement (already shipped by
+  edx-platform).
+
+Security
+========
+
+* AI generation is authorized through the CMS ``studio_user_permissions``
+  service (``can_write``), so the handler is Studio-author-only and fails closed
+  in the LMS, the workbench and third-party runtimes — important because the CMS
+  handler dispatcher itself only enforces ``@login_required``.
+* The Studio "Test Grading" panel now HTML-escapes feedback messages and builds
+  multi-field test rows with DOM setters instead of string concatenation, since
+  those values can originate from AI output or from the sandboxed preview iframe.
+  The preview-grading ``postMessage`` listener now only accepts messages from the
+  block's own preview iframe.
+* The generation handler caps prompt and refine-content size to bound LLM cost.
+
+Fixed
+=====
+
+* ``is_staff()`` now reads the correct user opt-attr key
+  (``edx-platform.user_is_staff``); the previous ``edx-platform.is_staff`` never
+  matched, so the staff-only debug panel never appeared in the LMS.
+* AI-generated components now enable grade publication (``auto_grade_enabled``)
+  so JS-controlled-grading quizzes actually reach the gradebook, matching the
+  Studio UI's "None (JS controls grading)" state.
+* Refining existing content no longer wipes the author's grading configuration or
+  display name: the current state is shown to the model and preserved when a
+  refinement returns no new grading config.
+* The response parser anchors closing code fences to a line start (a triple
+  backtick inside a string literal no longer truncates a block) and validates
+  that ``correct_answers.fields`` is an object.
+* The LLM read timeout default was raised to 120s for non-streaming generations,
+  and a non-JSON success body now surfaces a clear "unexpected response format"
+  error.
+* Repaired the test suite: replaced the nonexistent ``xblock.test.tools.make_xblock``
+  import with a local ``test_utils.make_xblock`` helper, fixed handler tests to
+  call ``@XBlock.json_handler`` handlers with real webob requests, fixed
+  ``Fragment.body`` → ``Fragment.content``, and removed a dead cookiecutter
+  test module (``tests/test_interactive_html_xblock.py``).
 
 1.0.0 – 2026-04-03
 *******************

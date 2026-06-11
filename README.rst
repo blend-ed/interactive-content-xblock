@@ -127,6 +127,54 @@ Set "Auto Grade Enabled" to True and configure the Grading Configuration in Stud
 
 Configure feedback messages (Correct Feedback / Incorrect Feedback) to show custom responses.
 
+AI Content Generation (optional)
+--------------------------------
+
+The Studio editor can generate (and refine) the HTML, CSS, JavaScript and
+grading configuration from a natural-language description. The feature is
+**off by default** and entirely invisible until the platform configures it —
+no AI SDK is installed, no extra dependencies are pulled in, and unconfigured
+instances behave exactly as before.
+
+Enable it by adding deployment settings (LMS/CMS ``XBLOCK_SETTINGS``):
+
+.. code-block:: yaml
+
+    XBLOCK_SETTINGS:
+      InteractiveContentXBlock:
+        ai:
+          api_url: "https://api.openai.com/v1/chat/completions"   # any OpenAI-compatible endpoint
+          api_key: "sk-..."
+          model: "gpt-4.1"
+          # optional:
+          extra_headers: {}        # e.g. Portkey x-portkey-* routing headers
+          timeout: 60              # seconds
+          temperature: 0.7
+          max_tokens: 8192
+
+With this in place, the Studio editor shows a **Generate with AI** section:
+describe the content you want, click Generate, review the filled-in fields
+(use the Test Grading panel to verify), and Save. Check **Refine current
+content** to iterate on what's already in the editor instead of starting
+over. Nothing is persisted until Save, so you can regenerate freely. Only
+course staff can invoke the generation handler, and the API key never leaves
+the server.
+
+Deployments with their own AI stack (gateway routing, per-organisation
+credentials, credit accounting) can set ``provider`` to a dotted path of a
+callable instead of ``api_url``:
+
+.. code-block:: yaml
+
+    XBLOCK_SETTINGS:
+      InteractiveContentXBlock:
+        ai:
+          provider: "myplugin.ai.generate_for_interactive_xblock"
+
+The callable is invoked as ``provider(prompt=..., config=..., context=...)``
+(``context`` carries ``usage_id``, ``user_id`` and ``username``) and must
+return the raw LLM response text.
+
 Staff Data Access
 -----------------
 
