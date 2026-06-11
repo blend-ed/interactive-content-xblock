@@ -4,10 +4,8 @@ Tests for InteractiveContentXBlock
 import unittest
 from unittest.mock import Mock, patch
 
-from xblock.test.tools import make_xblock
-from xblock.test.scenario import TestScenario
-
 from interactive_content_xblock.xblocks import InteractiveContentXBlock
+from test_utils import call_json_handler, make_xblock
 
 
 class TestInteractiveContentXBlock(unittest.TestCase):
@@ -54,18 +52,20 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         fragment = self.xblock.student_view()
 
         # Check that the fragment contains the expected content
-        self.assertIn('<div>Test HTML</div>', fragment.body)
-        self.assertIn('.test { color: red; }', fragment.body)
-        self.assertIn('console.log("test");', fragment.body)
+        self.assertIn('<div>Test HTML</div>', fragment.content)
+        self.assertIn('.test { color: red; }', fragment.content)
+        self.assertIn('console.log("test");', fragment.content)
 
     def test_studio_view(self):
         """Test that studio_view renders correctly"""
         fragment = self.xblock.studio_view()
 
-        # Check that the fragment contains form elements
-        self.assertIn('Display Name', fragment.body)
-        self.assertIn('Test Interactive Block', fragment.body)
-        self.assertIn('<div>Test HTML</div>', fragment.body)
+        # Check that the fragment contains form elements (assert on the stable
+        # field id rather than the label text, which is themeable copy)
+        self.assertIn('xb_display_name', fragment.content)
+        self.assertIn('Test Interactive Block', fragment.content)
+        # Textarea content is HTML-escaped by Django template rendering
+        self.assertIn('&lt;div&gt;Test HTML&lt;/div&gt;', fragment.content)
 
     def test_save_interaction(self):
         """Test that save_interaction handler works correctly"""
@@ -76,10 +76,10 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         }
 
         # Mock the runtime
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
         # Call the handler
-        response = self.xblock.save_interaction(test_data)
+        response = call_json_handler(self.xblock.save_interaction, test_data)
 
         # Check the response
         self.assertEqual(response['status'], 'ok')
@@ -93,35 +93,36 @@ class TestInteractiveContentXBlock(unittest.TestCase):
     def test_save_interaction_invalid_data(self):
         """Test that save_interaction handles invalid data correctly"""
         # Test with non-dict data
-        response = self.xblock.save_interaction("not a dict")
+        response = call_json_handler(self.xblock.save_interaction, "not a dict")
 
         self.assertEqual(response['status'], 'error')
         self.assertEqual(response['message'], 'Data must be a JSON object')
 
     def test_save_interaction_empty_data(self):
         """Test that save_interaction handles empty data"""
-        response = self.xblock.save_interaction({})
+        response = call_json_handler(self.xblock.save_interaction, {})
 
         self.assertEqual(response['status'], 'error')
         self.assertEqual(response['message'], 'No data provided')
 
     def test_save_interaction_emits_completion(self):
         """Test that save_interaction emits completion"""
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
         with patch.object(self.xblock, 'emit_completion') as mock_emit:
-            self.xblock.save_interaction({'answer': 'test', 'correct': True})
+            call_json_handler(self.xblock.save_interaction, {'answer': 'test', 'correct': True})
             mock_emit.assert_called_once_with(1.0)
 
     def test_save_interaction_publishes_grade(self):
         """Test that save_interaction publishes grade when auto-grading is enabled"""
         self.xblock.auto_grade_enabled = True
         self.xblock.weight = 10
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
-        self.xblock.save_interaction({'answer': 'test', 'correct': True})
+        call_json_handler(self.xblock.save_interaction, {'answer': 'test', 'correct': True})
 
-        self.xblock.runtime.publish.assert_called_once_with(
+        # publish is also called for completion, so assert the grade call specifically
+        self.xblock.runtime.publish.assert_any_call(
             self.xblock,
             'grade',
             {
@@ -133,9 +134,9 @@ class TestInteractiveContentXBlock(unittest.TestCase):
     def test_evaluate_response_correct_field_true(self):
         """Test evaluation when author JS provides correct=True"""
         self.xblock.weight = 5
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
-        response = self.xblock.save_interaction({'correct': True})
+        response = call_json_handler(self.xblock.save_interaction, {'correct': True})
 
         self.assertEqual(response['is_correct'], True)
         self.assertEqual(response['score'], 5.0)
@@ -143,9 +144,9 @@ class TestInteractiveContentXBlock(unittest.TestCase):
     def test_evaluate_response_correct_field_false(self):
         """Test evaluation when author JS provides correct=False"""
         self.xblock.weight = 5
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
-        response = self.xblock.save_interaction({'correct': False})
+        response = call_json_handler(self.xblock.save_interaction, {'correct': False})
 
         self.assertEqual(response['is_correct'], False)
         self.assertEqual(response['score'], 0.0)
@@ -159,9 +160,9 @@ class TestInteractiveContentXBlock(unittest.TestCase):
             'correct_feedback': 'Great!',
             'incorrect_feedback': 'Try again.',
         }
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
-        response = self.xblock.save_interaction({'answer': '4'})
+        response = call_json_handler(self.xblock.save_interaction, {'answer': '4'})
 
         self.assertEqual(response['is_correct'], True)
         self.assertEqual(response['score'], 10.0)
@@ -176,9 +177,9 @@ class TestInteractiveContentXBlock(unittest.TestCase):
             'correct_feedback': 'Great!',
             'incorrect_feedback': 'Try again.',
         }
-        self.xblock.runtime = Mock()
+        self.xblock.runtime.publish = Mock()
 
-        response = self.xblock.save_interaction({'answer': '5'})
+        response = call_json_handler(self.xblock.save_interaction, {'answer': '5'})
 
         self.assertEqual(response['is_correct'], False)
         self.assertEqual(response['score'], 0.0)
@@ -206,9 +207,9 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         fragment = self.xblock.student_view()
 
         # Check that debug information is included
-        self.assertIn('Debug Information', fragment.body)
-        self.assertIn('5', fragment.body)
-        self.assertIn('2023-01-01T00:00:00Z', fragment.body)
+        self.assertIn('Debug Information', fragment.content)
+        self.assertIn('5', fragment.content)
+        self.assertIn('2023-01-01T00:00:00Z', fragment.content)
 
     def test_debug_mode_disabled(self):
         """Test that debug mode hides debug information when disabled"""
@@ -217,7 +218,7 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         fragment = self.xblock.student_view()
 
         # Check that debug information is not included
-        self.assertNotIn('Debug Information', fragment.body)
+        self.assertNotIn('Debug Information', fragment.content)
 
 
 if __name__ == '__main__':

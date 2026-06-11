@@ -4,8 +4,12 @@ Handle view logic for the InteractiveContentXBlock
 import json
 import datetime
 import logging
+
+from django.conf import settings as django_settings
 from xblock.core import XBlock
 from web_fragments.fragment import Fragment
+
+from .ai import AIGenerationError, generate_content
 try:
     # Older Open edX releases (Redwood and earlier) install a backported version of
     # importlib.resources: https://pypi.org/project/importlib-resources/
@@ -32,6 +36,11 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
 
     loader = ResourceLoader(__name__)
     static_js_init = 'InteractiveContentXBlockView'
+
+    # Cost guards for the AI generation handler.
+    MAX_PROMPT_CHARS = 8000
+    MAX_CONTENT_CHARS = 40000
+    MAX_TITLE_CHARS = 1000
 
     def resource_string(self, path):
         """Handy helper for getting resources from our kit."""
@@ -120,6 +129,31 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
 
         return frag
 
+    def get_ai_config(self):
+        """
+        Read the AI generation configuration for this deployment.
+
+        Sources, in order of precedence:
+        1. The XBlock settings service bucket (``XBLOCK_SETTINGS["InteractiveContentXBlock"]``
+           served by the platform), key ``ai``.
+        2. ``django.conf.settings.XBLOCK_SETTINGS["InteractiveContentXBlock"]["ai"]``.
+
+        Returns ``{}`` when AI generation is not configured — the studio
+        editor then renders without the AI section and the platform behaves
+        exactly as if this feature did not exist.
+        """
+        settings_service = self.runtime.service(self, 'settings')
+        if settings_service:
+            bucket = settings_service.get_settings_bucket(self)
+            if isinstance(bucket, dict):
+                ai_config = bucket.get('ai') or {}
+                if isinstance(ai_config, dict) and ai_config:
+                    return ai_config
+
+        xblock_settings = getattr(django_settings, 'XBLOCK_SETTINGS', {}) or {}
+        ai_config = (xblock_settings.get('InteractiveContentXBlock') or {}).get('ai') or {}
+        return ai_config if isinstance(ai_config, dict) else {}
+
     def studio_view(self, context=None):
         """
         Create the studio view for editing the InteractiveContentXBlock
@@ -127,8 +161,11 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         context = context or {}
         context = dict(context)
 
+        ai_config = self.get_ai_config()
+
         # Prepare the context for studio editing
         context.update({
+            'ai_enabled': bool(ai_config.get('api_url') or ai_config.get('provider')),
             'block_id': str(self.location),
             'display_name': self.display_name,
             'html_content': self.html_content,
@@ -287,6 +324,93 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             'feedback_message': self.feedback_message,
             'show_feedback': self.show_feedback_to_learners,
         }
+
+    def _can_author(self):
+        """
+        Return True only for users allowed to author this block (Studio authors).
+
+        Authorization is the ``studio_user_permissions`` service, which the CMS
+        Studio runtimes register (``StudioPermissionsService.can_write``). That
+        service is absent in the LMS, third-party runtimes and the workbench, so
+        this check fails closed everywhere except real Studio — which is correct,
+        since generation is a Studio-only, cost-incurring action and the CMS
+        handler dispatcher itself only enforces ``@login_required``.
+        """
+        perm = self.runtime.service(self, 'studio_user_permissions')
+        if perm is None:
+            return False
+        try:
+            return bool(perm.can_write(self.location.course_key))
+        except Exception:  # pylint: disable=broad-except
+            log.exception("studio_user_permissions.can_write failed for %s", str(self.location))
+            return False
+
+    @XBlock.json_handler
+    def generate_with_ai(self, data, suffix=''):
+        """
+        Generate (or refine) interactive content with the configured LLM.
+
+        Request body::
+
+            {
+                "prompt": "describe what you want",        # required
+                "refine": true,                             # optional
+                "html_content": "...",                      # editor's live content,
+                "css_content": "...",                       #   sent when refine=true
+                "js_content": "...",
+                "display_name": "...",                      # current grading state,
+                "correct_answers": {...}                    #   forwarded when refine=true
+            }
+
+        Returns the generated field values for the Studio editor to fill in.
+        Nothing is persisted — the author reviews and clicks Save.
+        """
+        if not self._can_author():
+            return {'status': 'error', 'message': 'You do not have permission to generate content here.'}
+
+        ai_config = self.get_ai_config()
+        if not (ai_config.get('api_url') or ai_config.get('provider')):
+            return {'status': 'error', 'message': 'AI generation is not configured on this platform.'}
+
+        data = data if isinstance(data, dict) else {}
+        prompt = (data.get('prompt') or '').strip()
+        if not prompt:
+            return {'status': 'error', 'message': 'Please describe the content you want to generate.'}
+        if len(prompt) > self.MAX_PROMPT_CHARS:
+            return {'status': 'error', 'message': 'Your description is too long. Please shorten it.'}
+
+        current_content = None
+        if data.get('refine'):
+            # Bound every field that reaches the prompt so the cost guard cannot
+            # be bypassed via the refine payload.
+            correct_answers = data.get('correct_answers')
+            if not isinstance(correct_answers, dict) or len(json.dumps(correct_answers)) > self.MAX_CONTENT_CHARS:
+                correct_answers = {}
+            current_content = {
+                'html_content': (data.get('html_content') or '')[:self.MAX_CONTENT_CHARS],
+                'css_content': (data.get('css_content') or '')[:self.MAX_CONTENT_CHARS],
+                'js_content': (data.get('js_content') or '')[:self.MAX_CONTENT_CHARS],
+                'display_name': (data.get('display_name') or '')[:self.MAX_TITLE_CHARS],
+                'correct_answers': correct_answers,
+            }
+
+        try:
+            user_service = self.runtime.service(self, 'user')
+            user = user_service.get_current_user() if user_service else None
+            request_context = {
+                'usage_id': str(self.location),
+                'user_id': user.opt_attrs.get('edx-platform.user_id') if user else None,
+                'username': user.opt_attrs.get('edx-platform.username') if user else None,
+            }
+            result = generate_content(ai_config, prompt, current_content, request_context)
+        except AIGenerationError as exc:
+            return {'status': 'error', 'message': str(exc)}
+        except Exception:  # pylint: disable=broad-except
+            log.exception("AI generation failed unexpectedly for block %s", str(self.location))
+            return {'status': 'error', 'message': 'AI generation failed unexpectedly. Please try again.'}
+
+        result['status'] = 'ok'
+        return result
 
     @XBlock.json_handler
     def studio_submit(self, data, suffix=''):
