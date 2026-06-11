@@ -22,12 +22,11 @@ Added
   editor shows a "Generate with AI" section: describe the interactive content
   you need and the HTML, CSS, JavaScript and grading fields are filled in for
   review. Supports refining the current content and unlimited regeneration —
-  nothing is persisted until Save. The LLM is reached over plain HTTP against
-  any OpenAI-compatible endpoint (no AI SDK dependency), or through an optional
-  ``provider`` callable for deployments with their own AI stack. On platforms
-  without the configuration the editor is unchanged and no AI code runs.
-* ``requests`` added as an explicit base requirement (already shipped by
-  edx-platform).
+  nothing is persisted until Save. The LLM is reached over plain HTTP (stdlib
+  ``urllib``) against any OpenAI-compatible endpoint, or through an optional
+  ``provider`` callable for deployments with their own AI stack — no new
+  dependencies of any kind. On platforms without the configuration the editor
+  is unchanged and no AI code runs.
 
 Security
 ========

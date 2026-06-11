@@ -348,7 +348,7 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
     @XBlock.json_handler
     def generate_with_ai(self, data, suffix=''):
         """
-        Handler: generate (or refine) interactive content with the configured LLM.
+        Generate (or refine) interactive content with the configured LLM.
 
         Request body::
 

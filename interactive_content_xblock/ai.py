@@ -2,17 +2,18 @@
 AI content generation for the InteractiveContentXBlock Studio editor.
 
 This module is intentionally dependency-free: the LLM is reached over plain
-HTTP (``requests``) against any OpenAI-compatible chat-completions endpoint,
-or through an optional provider callable supplied via deployment settings.
-Nothing here imports an AI SDK, and nothing runs unless the platform has
-configured AI generation (see ``InteractiveContentXBlockViewMixin.get_ai_config``).
+HTTP (stdlib ``urllib``) against any OpenAI-compatible chat-completions
+endpoint, or through an optional provider callable supplied via deployment
+settings. Nothing here imports an AI SDK or third-party library, and nothing
+runs unless the platform has configured AI generation (see
+``InteractiveContentXBlockViewMixin.get_ai_config``).
 """
 import importlib
 import json
 import logging
 import re
-
-import requests
+import urllib.error
+import urllib.request
 
 log = logging.getLogger(__name__)
 
@@ -339,30 +340,35 @@ def call_llm(ai_config, prompt):
         'max_tokens': ai_config.get('max_tokens', DEFAULT_MAX_TOKENS),
     }
 
+    request = urllib.request.Request(
+        api_url,
+        data=json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
     try:
-        response = requests.post(
-            api_url,
-            json=payload,
-            headers=headers,
-            timeout=ai_config.get('timeout', DEFAULT_TIMEOUT),
-        )
-        response.raise_for_status()
-    except requests.HTTPError as exc:
-        status = getattr(exc.response, 'status_code', 'unknown')
+        with urllib.request.urlopen(
+            request, timeout=ai_config.get('timeout', DEFAULT_TIMEOUT)
+        ) as response:
+            raw_body = response.read()
+    except urllib.error.HTTPError as exc:
+        status = getattr(exc, 'code', 'unknown')
         log.exception("AI service returned HTTP %s", status)
         raise AIGenerationError(
             'The AI service request failed (HTTP %s).' % status
         ) from exc
-    except requests.RequestException as exc:
+    except (OSError, ValueError) as exc:
+        # OSError covers URLError (DNS/connection failures), socket timeouts
+        # and connection resets; ValueError covers malformed endpoint URLs.
         log.exception("AI service request failed")
         raise AIGenerationError(
             'Could not reach the AI service (%s).' % exc.__class__.__name__
         ) from exc
 
     try:
-        body = response.json()
+        body = json.loads(raw_body.decode('utf-8'))
     except ValueError as exc:
-        # Includes requests.exceptions.JSONDecodeError (a ValueError subclass).
+        # Includes UnicodeDecodeError (a ValueError subclass).
         log.error("AI service returned a non-JSON body")
         raise AIGenerationError(
             'The AI service returned an unexpected response format.'

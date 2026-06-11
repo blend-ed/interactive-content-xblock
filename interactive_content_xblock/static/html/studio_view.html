@@ -1,6 +1,54 @@
 {% load i18n %}
+{% if ai_enabled %}
+{# Remix Icon is only used by the AI generate button — never loaded when AI is not configured. #}
 <link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet">
+{% endif %}
 <style>
+  /* Enlarge the legacy Studio "Editing:" modal that hosts this editor. This
+     fragment is injected straight into the modal's .modal-content, so these
+     rules can restyle the host dialog — they load only while this block's
+     editor is open, leaving every other component's modal untouched. The
+     vanilla `.modal-lg.modal-editor .modal-content` rule hard-codes 435px
+     (cms/static/sass/elements/_modal-window.scss); `body.view-container`
+     out-specifies its `[class*="view-"]` ancestor selector. The modal
+     re-centers itself after this style lands (edit_xblock.js calls resize()
+     once the fragment is displayed). */
+  body.view-container .modal-lg.modal-editor { height: 94vh; }
+  body.view-container .modal-lg.modal-editor .edit-xblock-modal {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  body.view-container .modal-lg.modal-editor .modal-content {
+    height: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* The form list itself is clamped by vanilla Studio (`height: 375px` in
+     _modal-window.scss:456, `max-height: 400px` + own scrollbar in
+     _xblocks.scss:620) and by the course-unit iframe bundle
+     (`max-height: calc(100vh - 205px)`). Release all of them so the form lays
+     out at natural height and scrolls in .modal-content instead of inside a
+     small inner box. */
+  body.view-container .modal-lg.modal-editor .edit-xblock-modal .modal-content
+  .editor-with-buttons.wrapper-comp-settings .list-input.settings-list {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  /* Keep Save/Cancel always visible: the vanilla absolute pin (bottom: 0)
+     scrolls away once .modal-content overflows; sticky stays put. The 60px
+     margin-bottom existed only to reserve space for the absolute bar. */
+  body.view-container .modal-lg.modal-editor .modal-content .editor-with-buttons {
+    margin-bottom: 0;
+  }
+  body.view-container .modal-lg.modal-editor .modal-content .editor-with-buttons .xblock-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+  }
+
   /* Widen every multi-line editor field to fill the available width. The AI
      prompt is excluded — it is sized explicitly below. */
   #settings-tab textarea.setting-input:not(.ai-prompt) { width: 100%; box-sizing: border-box; }

@@ -1,10 +1,11 @@
 """
 Tests for the AI content generation module (interactive_content_xblock.ai).
 """
+import json
 import unittest
-from unittest.mock import Mock, patch
+import urllib.error
+from unittest.mock import MagicMock, Mock, patch
 
-import requests
 from django.test import override_settings
 
 import test_utils
@@ -289,12 +290,26 @@ class TestBuildGenerationPrompt(unittest.TestCase):
         self.assertIn('Hot!', prompt)
 
 
-def openai_style_response(text):
-    """A mock requests response shaped like an OpenAI chat completion."""
-    response = Mock()
-    response.json.return_value = {'choices': [{'message': {'content': text}}]}
-    response.raise_for_status.return_value = None
+def urlopen_response(raw_bytes):
+    """A mock urlopen context manager whose read() returns ``raw_bytes``."""
+    response = MagicMock()
+    response.read.return_value = raw_bytes
+    response.__enter__.return_value = response
+    response.__exit__.return_value = False
     return response
+
+
+def openai_style_response(text):
+    """A mock HTTP response shaped like an OpenAI chat completion."""
+    return urlopen_response(
+        json.dumps({'choices': [{'message': {'content': text}}]}).encode('utf-8')
+    )
+
+
+def sent_request(mock_urlopen):
+    """Return (urllib Request, decoded JSON payload) of the last urlopen call."""
+    request = mock_urlopen.call_args[0][0]
+    return request, json.loads(request.data.decode('utf-8'))
 
 
 class TestCallLLM(unittest.TestCase):
@@ -307,57 +322,54 @@ class TestCallLLM(unittest.TestCase):
             'model': 'test-model',
         }
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_posts_openai_compatible_payload(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_posts_openai_compatible_payload(self, mock_urlopen):
         """The request carries model, user message, bearer auth and a timeout."""
-        mock_post.return_value = openai_style_response('generated text')
+        mock_urlopen.return_value = openai_style_response('generated text')
 
         result = call_llm(self.config, 'the prompt')
 
         self.assertEqual(result, 'generated text')
-        args, kwargs = mock_post.call_args
-        self.assertEqual(args[0], 'https://gateway.example.com/v1/chat/completions')
-        self.assertEqual(kwargs['json']['model'], 'test-model')
-        self.assertEqual(kwargs['json']['messages'], [{'role': 'user', 'content': 'the prompt'}])
-        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-key')
-        self.assertEqual(kwargs['timeout'], 120)
+        request, sent = sent_request(mock_urlopen)
+        self.assertEqual(request.full_url, 'https://gateway.example.com/v1/chat/completions')
+        self.assertEqual(sent['model'], 'test-model')
+        self.assertEqual(sent['messages'], [{'role': 'user', 'content': 'the prompt'}])
+        self.assertEqual(request.get_header('Authorization'), 'Bearer test-key')
+        self.assertEqual(mock_urlopen.call_args[1]['timeout'], 120)
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_extra_headers_merged(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_extra_headers_merged(self, mock_urlopen):
         """extra_headers from config (e.g. Portkey x-portkey-*) reach the request."""
-        mock_post.return_value = openai_style_response('ok')
+        mock_urlopen.return_value = openai_style_response('ok')
         self.config['extra_headers'] = {'x-portkey-provider': '@azure-test'}
 
         call_llm(self.config, 'p')
 
-        headers = mock_post.call_args[1]['headers']
-        self.assertEqual(headers['x-portkey-provider'], '@azure-test')
+        request = mock_urlopen.call_args[0][0]
+        self.assertEqual(request.get_header('X-portkey-provider'), '@azure-test')
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_timeout_and_sampling_overridable(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_timeout_and_sampling_overridable(self, mock_urlopen):
         """timeout, temperature and max_tokens can be tuned via config."""
-        mock_post.return_value = openai_style_response('ok')
+        mock_urlopen.return_value = openai_style_response('ok')
         self.config.update({'timeout': 30, 'temperature': 0.2, 'max_tokens': 4096})
 
         call_llm(self.config, 'p')
 
-        kwargs = mock_post.call_args[1]
-        self.assertEqual(kwargs['timeout'], 30)
-        self.assertEqual(kwargs['json']['temperature'], 0.2)
-        self.assertEqual(kwargs['json']['max_tokens'], 4096)
+        _, sent = sent_request(mock_urlopen)
+        self.assertEqual(mock_urlopen.call_args[1]['timeout'], 30)
+        self.assertEqual(sent['temperature'], 0.2)
+        self.assertEqual(sent['max_tokens'], 4096)
 
     def test_default_timeout_allows_for_slow_generations(self):
         """The default read timeout is generous enough for a full non-streaming generation."""
         from interactive_content_xblock import ai
         self.assertGreaterEqual(ai.DEFAULT_TIMEOUT, 120)
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_non_json_200_body_raises_format_error(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_non_json_200_body_raises_format_error(self, mock_urlopen):
         """A 200 response whose body is not JSON is a format error, not a network error."""
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.side_effect = ValueError('No JSON object could be decoded')
-        mock_post.return_value = response
+        mock_urlopen.return_value = urlopen_response(b'<html>gateway error page</html>')
 
         with self.assertRaises(AIGenerationError) as ctx:
             call_llm(self.config, 'p')
@@ -368,34 +380,31 @@ class TestCallLLM(unittest.TestCase):
         with self.assertRaises(AIGenerationError):
             call_llm({}, 'p')
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_http_error_raises_without_leaking_url(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_http_error_raises_without_leaking_url(self, mock_urlopen):
         """HTTP errors surface as AIGenerationError without the endpoint URL."""
-        response = Mock()
-        http_error = requests.HTTPError('401 Client Error: Unauthorized for url: https://gateway.example.com/secret')
-        http_error.response = Mock(status_code=401)
-        response.raise_for_status.side_effect = http_error
-        mock_post.return_value = response
+        mock_urlopen.side_effect = urllib.error.HTTPError(
+            'https://gateway.example.com/secret', 401, 'Unauthorized', None, None
+        )
 
         with self.assertRaises(AIGenerationError) as ctx:
             call_llm(self.config, 'p')
         self.assertNotIn('gateway.example.com', str(ctx.exception))
         self.assertIn('401', str(ctx.exception))
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_network_error_raises(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_network_error_raises(self, mock_urlopen):
         """Connection failures surface as AIGenerationError."""
-        mock_post.side_effect = requests.ConnectionError('boom')
+        mock_urlopen.side_effect = urllib.error.URLError('boom')
         with self.assertRaises(AIGenerationError):
             call_llm(self.config, 'p')
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_unexpected_body_shape_raises(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_unexpected_body_shape_raises(self, mock_urlopen):
         """A body without choices[0].message.content is an error, not a crash."""
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {'unexpected': True}
-        mock_post.return_value = response
+        mock_urlopen.return_value = urlopen_response(
+            json.dumps({'unexpected': True}).encode('utf-8')
+        )
 
         with self.assertRaises(AIGenerationError):
             call_llm(self.config, 'p')
@@ -413,34 +422,34 @@ class TestGenerateContent(unittest.TestCase):
         self.valid_response = fenced(VALID_HTML, VALID_CSS, VALID_JS)
         test_utils.FAKE_PROVIDER_CALLS.clear()
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_happy_path_returns_parsed_fields(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_happy_path_returns_parsed_fields(self, mock_urlopen):
         """Description in, validated XBlock field values out."""
-        mock_post.return_value = openai_style_response(self.valid_response)
+        mock_urlopen.return_value = openai_style_response(self.valid_response)
 
         result = generate_content(self.config, 'a quiz')
 
         self.assertEqual(result['html_content'], VALID_HTML)
         self.assertEqual(result['js_content'], VALID_JS)
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_description_reaches_the_prompt(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_description_reaches_the_prompt(self, mock_urlopen):
         """The author description is part of the posted prompt."""
-        mock_post.return_value = openai_style_response(self.valid_response)
+        mock_urlopen.return_value = openai_style_response(self.valid_response)
 
         generate_content(self.config, 'a quiz about volcanoes')
 
-        sent_prompt = mock_post.call_args[1]['json']['messages'][0]['content']
-        self.assertIn('a quiz about volcanoes', sent_prompt)
+        _, sent = sent_request(mock_urlopen)
+        self.assertIn('a quiz about volcanoes', sent['messages'][0]['content'])
 
-    @patch('interactive_content_xblock.ai.requests.post')
-    def test_provider_callable_bypasses_http(self, mock_post):
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_provider_callable_bypasses_http(self, mock_urlopen):
         """A configured provider dotted path is called instead of HTTP."""
         self.config['provider'] = 'test_utils.fake_ai_provider'
 
         result = generate_content(self.config, 'a quiz', context={'user_id': 7})
 
-        mock_post.assert_not_called()
+        mock_urlopen.assert_not_called()
         self.assertEqual(result['html_content'], VALID_HTML)
         self.assertEqual(len(test_utils.FAKE_PROVIDER_CALLS), 1)
         recorded = test_utils.FAKE_PROVIDER_CALLS[0]
@@ -517,6 +526,10 @@ class TestXBlockAIIntegration(unittest.TestCase):
         self.assertIn('id="ai-generation-section"', fragment.content)
         self.assertIn('id="ai-prompt"', fragment.content)
         self.assertIn('id="ai-generate-btn"', fragment.content)
+        # Unrendered Django syntax (e.g. a multi-line {# #} comment, which the
+        # engine does not support) must never leak into the editor as text.
+        self.assertNotIn('{#', fragment.content)
+        self.assertNotIn('{%', fragment.content)
 
     # ── generate_with_ai handler ──
 
