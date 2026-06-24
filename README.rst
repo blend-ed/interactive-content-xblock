@@ -21,7 +21,7 @@ Features
 * **Custom HTML/CSS/JS Content**: Authors define their own HTML, CSS, and JavaScript content in the Studio editor
 * **Learner Interaction Tracking**: Captures learner interactions via the ``submitInteraction(data)`` API
 * **Auto-Grading**: Optional automatic grading — either via author JavaScript or server-side answer matching
-* **Completion Tracking**: Emits completion events when learners submit an interaction
+* **Completion Tracking**: Configurable per block — on submit (default), on view (auto-complete for simulations), or manual via ``window.markComplete()``
 * **Feedback Display**: Configurable correct/incorrect feedback with custom messages
 * **Previous Response**: Optionally shows learners their previous response on return
 * **Test Grading**: Studio includes a "Test Grading" panel to verify grading config before publishing
@@ -126,6 +126,31 @@ Set "Auto Grade Enabled" to True and configure the Grading Configuration in Stud
 - **Multiple Fields**: Add field name / expected value pairs. Partial credit is awarded proportionally.
 
 Configure feedback messages (Correct Feedback / Incorrect Feedback) to show custom responses.
+
+Completion Modes
+----------------
+
+The **Completion Mode** setting controls when the component is marked complete.
+This is independent of grading — a block can complete without producing a score.
+
+- **On submit** (default): completes when your JavaScript calls
+  ``submitInteraction()``. This is the original behavior; existing blocks are
+  unaffected.
+- **On view**: auto-completes after the learner keeps the block in view for the
+  **View Completion Delay** (default 3000ms), the same way a text/HTML component
+  completes. Use this for simulations and explorations that have no submission.
+- **Manual**: completes only when your JavaScript calls ``window.markComplete()``
+  — call it at the point your simulation considers the learner "done".
+
+.. code-block:: javascript
+
+    // Manual mode: mark complete when the learner finishes the simulation
+    function onSimulationFinished() {
+      window.markComplete();
+    }
+
+On-view and manual completion emit completion only (value ``1.0``) and never
+publish a grade. They are idempotent — completion is recorded once per learner.
 
 AI Content Generation (optional)
 --------------------------------

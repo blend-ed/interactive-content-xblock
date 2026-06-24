@@ -17,6 +17,15 @@ Unreleased
 Added
 =====
 
+* **Configurable completion mode.** A new ``completion_mode`` setting controls
+  how the block is marked complete: ``on_submit`` (default, unchanged — completes
+  when author JS calls ``submitInteraction()``), ``on_view`` (auto-completes after
+  the learner views the block for ``view_completion_delay_ms``, default 3000ms —
+  use for simulations with no submission), or ``manual`` (completes only when
+  author JS calls the new ``window.markComplete()`` API). A new ``mark_complete``
+  handler emits completion only and is idempotent per learner; on_view/manual
+  completion is decoupled from grading, so simulations complete without a score.
+
 * **AI content generation in the Studio editor** (opt-in). When the platform
   configures ``XBLOCK_SETTINGS["InteractiveContentXBlock"]["ai"]``, the Studio
   editor shows a "Generate with AI" section: describe the interactive content

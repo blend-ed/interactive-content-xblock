@@ -3,13 +3,26 @@
 function InteractiveContentXBlockView(runtime, element) {
     'use strict';
 
+    // Completion configuration, read from the rendered root element.
+    var root = element.querySelector('.interactive-content-xblock');
+    var completionMode = (root && root.getAttribute('data-completion-mode')) || 'on_submit';
+    var viewDelayMs = parseInt(root && root.getAttribute('data-view-delay-ms'), 10);
+    if (isNaN(viewDelayMs)) {
+        viewDelayMs = 3000;
+    }
+    var completionSent = false;
+
     // Initialize the view
     function initializeView() {
-        // Set up global submitInteraction BEFORE author JS runs
+        // Set up global APIs BEFORE author JS runs
         window.submitInteraction = submitInteraction;
+        window.markComplete = markComplete;
 
         // Initialize author's CSS and JS
         initializeAuthorContent();
+
+        // Auto-complete on view for simulation-style blocks
+        startViewTracker();
     }
 
     // Initialize author's CSS and JavaScript content
@@ -67,6 +80,64 @@ function InteractiveContentXBlockView(runtime, element) {
                 console.error('InteractiveContentXBlock: Error saving interaction:', error);
             }
         });
+    }
+
+    // Mark the block complete without submitting/grading a response. Used by the
+    // on_view tracker and exposed to author JS as window.markComplete().
+    function markComplete() {
+        if (completionSent) return;
+        if (!runtime || !runtime.handlerUrl) {
+            console.error('InteractiveContentXBlock: Runtime not available - cannot mark complete');
+            return;
+        }
+        completionSent = true;
+        $.ajax({
+            type: 'POST',
+            url: runtime.handlerUrl(element, 'mark_complete'),
+            data: JSON.stringify({}),
+            contentType: 'application/json',
+            error: function() {
+                // Allow a retry (e.g. next viewport intersection) on network failure
+                completionSent = false;
+            }
+        });
+    }
+
+    // For on_view mode, auto-complete after the block stays in view for the delay.
+    function startViewTracker() {
+        if (completionMode !== 'on_view' || !root) return;
+
+        var timerId = null;
+        function startTimer() {
+            if (timerId || completionSent) return;
+            timerId = setTimeout(markComplete, viewDelayMs);
+        }
+        function stopTimer() {
+            if (timerId) {
+                clearTimeout(timerId);
+                timerId = null;
+            }
+        }
+
+        if ('IntersectionObserver' in window) {
+            var observer = new IntersectionObserver(function(entries) {
+                entries.forEach(function(entry) {
+                    if (entry.isIntersecting) {
+                        startTimer();
+                    } else {
+                        stopTimer();
+                    }
+                });
+                if (completionSent) {
+                    stopTimer();
+                    observer.disconnect();
+                }
+            }, { threshold: 0.5 });
+            observer.observe(root);
+        } else {
+            // Legacy runtimes without IntersectionObserver: start immediately.
+            startTimer();
+        }
     }
 
     // Update debug information
@@ -134,6 +205,7 @@ function InteractiveContentXBlockView(runtime, element) {
 
     // Public API
     return {
-        submitInteraction: submitInteraction
+        submitInteraction: submitInteraction,
+        markComplete: markComplete
     };
 }

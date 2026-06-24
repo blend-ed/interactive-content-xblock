@@ -95,6 +95,32 @@ class InteractiveContentXBlockModelMixin(object):
         scope=Scope.content,
     )
 
+    completion_mode = String(
+        display_name=_('Completion Mode'),
+        help=_(
+            'How this block is marked complete. '
+            '"On submit" completes when your JavaScript calls submitInteraction(). '
+            '"On view" auto-completes after the learner views the block for the '
+            'configured delay (use for simulations with no submission). '
+            '"Manual" completes only when your JavaScript calls window.markComplete().'
+        ),
+        default='on_submit',
+        values=[
+            {'display_name': _('On submit (when interaction is submitted)'), 'value': 'on_submit'},
+            {'display_name': _('On view (auto-complete after viewing)'), 'value': 'on_view'},
+            {'display_name': _('Manual (author JS calls markComplete())'), 'value': 'manual'},
+        ],
+        scope=Scope.content,
+    )
+
+    view_completion_delay_ms = Integer(
+        display_name=_('View Completion Delay (ms)'),
+        help=_('Milliseconds the block must be viewed before auto-completing in "On view" mode.'),
+        default=3000,
+        values={'min': 0},
+        scope=Scope.content,
+    )
+
     weight = Integer(
         display_name=_('Weight'),
         help=_('Weight for grading purposes'),
@@ -167,6 +193,12 @@ class InteractiveContentXBlockModelMixin(object):
     feedback_message = String(
         help=_('Feedback message shown to learner'),
         default='',
+        scope=Scope.user_state,
+    )
+
+    view_completed = Boolean(
+        help=_('Whether on-view/manual completion has already been emitted'),
+        default=False,
         scope=Scope.user_state,
     )
 

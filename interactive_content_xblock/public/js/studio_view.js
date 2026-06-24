@@ -67,6 +67,15 @@ function StudioView(runtime, element) {
     });
     $(element).find('#xb_auto_grade_enabled').on('change', updateGradingSectionVisibility);
 
+    // ── Completion mode: show the view-delay input only for on_view ──
+
+    function updateViewDelayVisibility() {
+        var mode = $(element).find('#xb_completion_mode').val();
+        $(element).find('#view-delay-wrapper').toggle(mode === 'on_view');
+    }
+    $(element).find('#xb_completion_mode').on('change', updateViewDelayVisibility);
+    updateViewDelayVisibility();
+
     // ── Grading form: apply a correct_answers config to the form widgets ──
 
     function applyGradingConfig(data) {
@@ -453,7 +462,9 @@ function StudioView(runtime, element) {
             auto_grade_enabled: $(element).find('#xb_auto_grade_enabled').val() === '1',
             correct_answers: buildCorrectAnswersJSON(),
             show_feedback_to_learners: $(element).find('#xb_show_feedback_to_learners').val() === '1',
-            show_previous_response: $(element).find('#xb_show_previous_response').val() === '1'
+            show_previous_response: $(element).find('#xb_show_previous_response').val() === '1',
+            completion_mode: $(element).find('#xb_completion_mode').val(),
+            view_completion_delay_ms: parseInt($(element).find('#xb_view_completion_delay_ms').val(), 10) || 3000
         };
 
         // Validate required fields

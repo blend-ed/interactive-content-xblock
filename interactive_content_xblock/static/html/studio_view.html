@@ -148,6 +148,26 @@
 
     <li class="field comp-setting-entry is-set">
       <div class="wrapper-comp-setting">
+        <label class="label setting-label" for="xb_completion_mode">{% trans "Completion Mode" %}</label>
+        <select class="input setting-input" name="xb_completion_mode" id="xb_completion_mode">
+          <option value="on_submit" {% if completion_mode == 'on_submit' %}selected{% endif %}>{% trans "On submit (when interaction is submitted)" %}</option>
+          <option value="on_view" {% if completion_mode == 'on_view' %}selected{% endif %}>{% trans "On view (auto-complete after viewing)" %}</option>
+          <option value="manual" {% if completion_mode == 'manual' %}selected{% endif %}>{% trans "Manual (author JS calls markComplete())" %}</option>
+        </select>
+      </div>
+      <span class="tip setting-help">{% trans "How this block is marked complete. Use 'On view' for simulations with no submission." %}</span>
+    </li>
+
+    <li class="field comp-setting-entry is-set" id="view-delay-wrapper">
+      <div class="wrapper-comp-setting">
+        <label class="label setting-label" for="xb_view_completion_delay_ms">{% trans "View Completion Delay (ms)" %}</label>
+        <input class="input setting-input" name="xb_view_completion_delay_ms" id="xb_view_completion_delay_ms" type="number" min="0" step="100" value="{{ view_completion_delay_ms }}" />
+      </div>
+      <span class="tip setting-help">{% trans "Milliseconds the block must be viewed before auto-completing (On view mode only)." %}</span>
+    </li>
+
+    <li class="field comp-setting-entry is-set">
+      <div class="wrapper-comp-setting">
         <label class="label setting-label" for="xb_auto_grade_enabled">{% trans "Auto Grade Enabled" %}</label>
         <select class="input setting-input" name="xb_auto_grade_enabled" id="xb_auto_grade_enabled">
           <option value="1" {% if auto_grade_enabled %}selected{% endif %}>{% trans "True" %}</option>

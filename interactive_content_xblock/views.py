@@ -62,6 +62,8 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         'correct_answers',
         'show_feedback_to_learners',
         'show_previous_response',
+        'completion_mode',
+        'view_completion_delay_ms',
     ]
 
     def get_editable_fields(self):
@@ -101,6 +103,8 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             'show_feedback_to_learners': self.show_feedback_to_learners,
             'show_previous_response': self.show_previous_response,
             'weight': self.weight,
+            'completion_mode': self.completion_mode,
+            'view_completion_delay_ms': self.view_completion_delay_ms,
 
             # Learner state
             'learner_response': self.learner_response,
@@ -177,6 +181,8 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             'correct_answers': json.dumps(self.correct_answers),
             'show_feedback_to_learners': self.show_feedback_to_learners,
             'show_previous_response': self.show_previous_response,
+            'completion_mode': self.completion_mode,
+            'view_completion_delay_ms': self.view_completion_delay_ms,
         })
 
         # Load the studio template
@@ -308,11 +314,13 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             except Exception:
                 log.exception("Could not publish grade")
 
-        # Emit completion
-        try:
-            self.emit_completion(1.0)
-        except Exception:
-            log.exception("Could not emit completion")
+        # Emit completion only when this block completes on submit. on_view /
+        # manual modes own completion via the mark_complete handler.
+        if self.completion_mode == 'on_submit':
+            try:
+                self.emit_completion(1.0)
+            except Exception:
+                log.exception("Could not emit completion")
 
         return {
             'status': 'ok',
@@ -324,6 +332,30 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             'feedback_message': self.feedback_message,
             'show_feedback': self.show_feedback_to_learners,
         }
+
+    @XBlock.json_handler
+    def mark_complete(self, data, suffix=''):
+        """
+        Emit completion (1.0) WITHOUT evaluating, grading, or storing a response.
+
+        Used by the on_view auto-complete tracker and the window.markComplete()
+        author API. Idempotent: only emits once per learner via the
+        ``view_completed`` guard, so repeated viewport/markComplete calls are cheap.
+        """
+        if self.completion_mode not in ('on_view', 'manual'):
+            return {'status': 'error', 'message': 'Completion mode does not allow mark_complete'}
+
+        if self.view_completed:
+            return {'status': 'ok', 'already_complete': True}
+
+        try:
+            self.emit_completion(1.0)
+            self.view_completed = True
+        except Exception:
+            log.exception("Could not emit completion in mark_complete")
+            return {'status': 'error', 'message': 'Could not emit completion'}
+
+        return {'status': 'ok', 'already_complete': False}
 
     def _can_author(self):
         """
@@ -430,6 +462,14 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         self.auto_grade_enabled = data.get('auto_grade_enabled', False)
         self.show_feedback_to_learners = data.get('show_feedback_to_learners', True)
         self.show_previous_response = data.get('show_previous_response', True)
+
+        # Completion configuration
+        mode = data.get('completion_mode', 'on_submit')
+        self.completion_mode = mode if mode in ('on_submit', 'on_view', 'manual') else 'on_submit'
+        try:
+            self.view_completion_delay_ms = max(0, int(data.get('view_completion_delay_ms', 3000)))
+        except (TypeError, ValueError):
+            self.view_completion_delay_ms = 3000
 
         # Handle correct_answers
         correct_answers = data.get('correct_answers', {})
