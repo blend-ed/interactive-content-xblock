@@ -185,6 +185,100 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         self.assertEqual(response['score'], 0.0)
         self.assertEqual(response['feedback_message'], 'Try again.')
 
+    def test_default_completion_mode(self):
+        """Test completion config defaults"""
+        self.assertEqual(self.xblock.completion_mode, 'on_submit')
+        self.assertEqual(self.xblock.view_completion_delay_ms, 3000)
+        self.assertFalse(self.xblock.view_completed)
+
+    def test_save_interaction_no_completion_when_on_view(self):
+        """on_view blocks must not complete via submit (decoupled from grading)"""
+        self.xblock.completion_mode = 'on_view'
+        self.xblock.runtime.publish = Mock()
+
+        with patch.object(self.xblock, 'emit_completion') as mock_emit:
+            call_json_handler(self.xblock.save_interaction, {'answer': 'test', 'correct': True})
+            mock_emit.assert_not_called()
+
+    def test_mark_complete_emits_completion(self):
+        """mark_complete emits completion once and sets the guard"""
+        self.xblock.completion_mode = 'on_view'
+
+        with patch.object(self.xblock, 'emit_completion') as mock_emit:
+            response = call_json_handler(self.xblock.mark_complete, {})
+            mock_emit.assert_called_once_with(1.0)
+
+        self.assertEqual(response['status'], 'ok')
+        self.assertFalse(response['already_complete'])
+        self.assertTrue(self.xblock.view_completed)
+
+    def test_mark_complete_idempotent(self):
+        """mark_complete only emits once across repeated calls"""
+        self.xblock.completion_mode = 'on_view'
+
+        with patch.object(self.xblock, 'emit_completion') as mock_emit:
+            call_json_handler(self.xblock.mark_complete, {})
+            response = call_json_handler(self.xblock.mark_complete, {})
+            mock_emit.assert_called_once_with(1.0)
+
+        self.assertEqual(response['status'], 'ok')
+        self.assertTrue(response['already_complete'])
+
+    def test_mark_complete_rejected_for_on_submit(self):
+        """mark_complete is rejected when the block completes on submit"""
+        self.assertEqual(self.xblock.completion_mode, 'on_submit')
+
+        with patch.object(self.xblock, 'emit_completion') as mock_emit:
+            response = call_json_handler(self.xblock.mark_complete, {})
+            mock_emit.assert_not_called()
+
+        self.assertEqual(response['status'], 'error')
+        self.assertFalse(self.xblock.view_completed)
+
+    def test_mark_complete_manual_mode(self):
+        """manual mode completes via mark_complete (window.markComplete())"""
+        self.xblock.completion_mode = 'manual'
+
+        with patch.object(self.xblock, 'emit_completion') as mock_emit:
+            response = call_json_handler(self.xblock.mark_complete, {})
+            mock_emit.assert_called_once_with(1.0)
+
+        self.assertEqual(response['status'], 'ok')
+
+    def test_student_view_includes_completion_mode(self):
+        """student_view exposes completion mode + delay as data-attributes"""
+        self.xblock.completion_mode = 'on_view'
+        self.xblock.view_completion_delay_ms = 5000
+
+        fragment = self.xblock.student_view()
+
+        self.assertIn('data-completion-mode="on_view"', fragment.content)
+        self.assertIn('data-view-delay-ms="5000"', fragment.content)
+
+    def test_studio_submit_persists_completion_mode(self):
+        """studio_submit persists completion config"""
+        response = call_json_handler(self.xblock.studio_submit, {
+            'html_content': '<div>x</div>',
+            'completion_mode': 'on_view',
+            'view_completion_delay_ms': 5000,
+        })
+
+        self.assertEqual(response['result'], 'success')
+        self.assertEqual(self.xblock.completion_mode, 'on_view')
+        self.assertEqual(self.xblock.view_completion_delay_ms, 5000)
+
+    def test_studio_submit_invalid_completion_mode_falls_back(self):
+        """studio_submit falls back to on_submit on an invalid mode, 3000 on bad delay"""
+        response = call_json_handler(self.xblock.studio_submit, {
+            'html_content': '<div>x</div>',
+            'completion_mode': 'bogus',
+            'view_completion_delay_ms': 'not-a-number',
+        })
+
+        self.assertEqual(response['result'], 'success')
+        self.assertEqual(self.xblock.completion_mode, 'on_submit')
+        self.assertEqual(self.xblock.view_completion_delay_ms, 3000)
+
     def test_workbench_scenarios(self):
         """Test that workbench scenarios are defined"""
         scenarios = InteractiveContentXBlock.workbench_scenarios()
