@@ -14,6 +14,39 @@ Change Log
 Unreleased
 **********
 
+1.2.0 (2026-11-30)
+******************
+
+Added
+=====
+
+* **Block script scope** (``script_scope``). ``"block"`` runs the JavaScript in a
+  function of its own, given ``root`` (this block's element), ``submitInteraction``
+  and ``markComplete``, so two blocks on a page never meet. ``"page"`` (the default,
+  every existing block) runs it at the top level as before.
+* **One runtime** (``public/js/runtime.js``) for the learner view and the editors'
+  previews (Studio's, and Blend-ed v5's sandboxed frame), so a preview runs what
+  learners get.
+* **Checked AI drafts** (``checks.py``): syntax (``node --check``, as the code
+  runs), element ids, block-scope rules, grading keys and completion calls; up to
+  two repair rounds. A draft that still fails comes back with its failures, and
+  one whose repair call fails keeps the draft already made.
+* **A better prompt**: the instructions go as the system message, at temperature
+  0.2, with worked examples and the lesson the block is in (its titles, and the
+  unit's reading when the caller passes it). A provider that takes ``messages``
+  gets the conversation.
+
+Fixed
+=====
+
+* With several page-scope blocks on one page, every answer went to the block
+  mounted last: ``window.submitInteraction`` and ``window.markComplete`` now find
+  the block the learner's event happened in.
+* A ``</script>`` in the JavaScript (or ``</style>`` in the CSS) could end the
+  learner view's element early; it is written ``<\/script>`` (``<\/style>``).
+* The learner view no longer adds the author's CSS twice.
+
+
 Added
 =====
 

@@ -1,7 +1,7 @@
 {% load i18n %}
 
 {% if html_content %}
-<div class="interactive-content-xblock" data-block-id="{{ block_id }}" data-completion-mode="{{ completion_mode }}" data-view-delay-ms="{{ view_completion_delay_ms }}">
+<div class="interactive-content-xblock" data-block-id="{{ block_id }}" data-completion-mode="{{ completion_mode }}" data-view-delay-ms="{{ view_completion_delay_ms }}" data-script-scope="{{ script_scope }}">
     <!-- Debug Panel (Staff Only) -->
     {% if enable_debug_mode and is_staff %}
     <div class="debug-panel" id="debug-panel">

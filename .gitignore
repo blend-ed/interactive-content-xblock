@@ -66,3 +66,5 @@ requirements/private.txt
 
 # Claude
 CLAUDE.md
+var/
+node_modules

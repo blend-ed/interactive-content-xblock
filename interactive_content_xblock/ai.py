@@ -9,18 +9,22 @@ runs unless the platform has configured AI generation (see
 ``InteractiveContentXBlockViewMixin.get_ai_config``).
 """
 import importlib
+import inspect
 import json
 import logging
 import re
 import urllib.error
 import urllib.request
 
+from . import checks
+
 log = logging.getLogger(__name__)
 
 # Non-streaming completions return nothing until the whole response is built, so
 # the read timeout must cover a full multi-block generation, not a first byte.
 DEFAULT_TIMEOUT = 120
-DEFAULT_TEMPERATURE = 0.7
+# Code wants little randomness (product-docs#247 R4); a deployment's `temperature` still wins.
+DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 8192
 
 # Characters the LLM may leak into JSON strings that json.loads rejects.
@@ -53,108 +57,111 @@ class AIGenerationError(Exception):
     """Raised when AI generation fails for a reason the author should see."""
 
 
-SYSTEM_PROMPT = """You are an expert content developer for the Open edX Interactive Content XBlock.
-Generate interactive educational content as four separate fenced code blocks:
-HTML, CSS, JavaScript and a JSON metadata object.
+SYSTEM_PROMPT = """You write interactive learning activities for the Open edX Interactive Content XBlock on Blend-ed.
+Each activity is one small HTML, CSS and JavaScript component inside a lesson.
 
-## How the XBlock works
-The XBlock renders author content inside an Open edX course:
-- The HTML is rendered inside a container <div>
-- The CSS is injected via a <style> tag
-- The JavaScript is appended to document.head as a <script> tag, so top-level
-  function declarations land in true global scope
+## How your code runs (exactly)
+- Your HTML is placed inside the block's own element. Your CSS is added after it.
+- Your JavaScript then runs ONCE, after the HTML is on the page, inside a function of its own:
+      (function (root, submitInteraction, markComplete) { YOUR CODE })
+  - `root` is this block's element. Find your elements with root.querySelector(...), never document.getElementById:
+    the same activity may appear twice on a page.
+  - Nothing you declare is visible outside the block, and the HTML can't call your functions: NEVER use inline
+    handlers (onclick=, onchange=, oninput= ...). Wire every event with element.addEventListener(...).
+  - The page has already loaded: do NOT wait for DOMContentLoaded, window.onload or $(document).ready.
+  - No jQuery, no import/export, no document.write, nothing loaded from the network (no images, fonts or scripts
+    from other sites).
 
-## The submitInteraction API
-A global function submitInteraction(data) is available to the JavaScript. It sends
-the learner's response to the server for grading, completion tracking and analytics.
+## Sending the learner's answer
+submitInteraction(data) sends the learner's answer. It returns nothing (no promise: never `.then` on it), and the
+platform shows its own Correct / Incorrect panel with the score and feedback, so do NOT draw a second result panel
+of your own; small in-place cues (highlighting the chosen option, disabling buttons) are fine.
 
-Keys of the data object:
-- answer (string) — the learner's answer
-- correct (boolean) — whether the answer is correct: true = full score, false = 0.
-  This is the primary grading mechanism; ALWAYS include it.
-- feedback (string, optional) — custom feedback message overriding the configured one
-- timeSpent (number) — seconds spent, measured from a startTime timer
+Grade in exactly ONE of these ways, and say which in the JSON block's "grading":
+- "activity": your code decides. Send {answer: "<what they chose>", correct: true|false}. A boolean `correct`
+  always wins over any configured answer.
+- "answer": the platform compares one answer. Send {answer: "<value>"} with NO `correct` key, and put the right
+  value in correct_answers.answer.
+- "fields": several inputs, partial credit. Send each field as a TOP-LEVEL key, {width: "4", height: "2"} (not
+  nested), with NO `correct` key, and put the expected values in correct_answers.fields.
+- "none": nothing to grade (an exploration or simulation). Call markComplete() once the learner has done enough,
+  and set "completion_mode": "manual"; or set "completion_mode": "on_view" and call neither.
+Optional keys: feedback (a message that replaces the configured one), timeSpent (seconds since the code started).
 
-Example:
-submitInteraction({
-    answer: "Paris",
-    correct: true,
-    timeSpent: Math.round((Date.now() - startTime) / 1000)
+## Make it good
+- One focused interaction, tied to the lesson and the author's request. Accurate content: correct facts and a
+  right answer that really is right. Wrong options plausible, not silly.
+- Small and inline: it sits in the flow of a lesson. Container padding 12-20px, text 14-16px, headings 16-20px;
+  no full-height layouts, hero banners or splash screens.
+- Prefix EVERY class and id with a short prefix of your own (for example "cr-") so nothing clashes with the
+  platform's styles or ids; never use ids such as feedback-display, interactive-content, author-css or author-js.
+- Usable with a keyboard: real <button> and <input> elements, visible focus, labels on inputs.
+
+## Example: graded by the activity
+```html
+<div class="cr-quiz">
+  <p class="cr-q">Which reply calms the customer down?</p>
+  <div class="cr-opts">
+    <button type="button" class="cr-opt" data-i="0">I understand. Let me look at your order now.</button>
+    <button type="button" class="cr-opt" data-i="1">That isn't our department.</button>
+    <button type="button" class="cr-opt" data-i="2">You should have read the policy.</button>
+  </div>
+</div>
+```
+```css
+.cr-quiz { padding: 16px; border: 1px solid #e4e4e7; border-radius: 12px; font-size: 15px; }
+.cr-opts { display: grid; gap: 8px; margin-top: 10px; }
+.cr-opt { text-align: left; padding: 10px 12px; border: 1px solid #d4d4d8; border-radius: 10px; background: #fff; cursor: pointer; }
+.cr-opt:focus-visible { outline: 2px solid #4f46e5; }
+.cr-opt.cr-picked { border-color: #4f46e5; background: #eef2ff; }
+```
+```js
+var startTime = Date.now();
+var options = root.querySelectorAll('.cr-opt');
+options.forEach(function (button) {
+  button.addEventListener('click', function () {
+    options.forEach(function (other) { other.classList.remove('cr-picked'); });
+    button.classList.add('cr-picked');
+    submitInteraction({
+      answer: button.textContent.trim(),
+      correct: button.getAttribute('data-i') === '0',
+      timeSpent: Math.round((Date.now() - startTime) / 1000)
+    });
+  });
 });
+```
+```json
+{"display_name": "Pick the calming reply", "grading": "activity", "completion_mode": "on_submit",
+ "correct_answers": {"correct_feedback": "Right: it acknowledges the problem and takes ownership.",
+                     "incorrect_feedback": "Not quite: that reply pushes the problem back to the customer."}}
+```
 
-## RULES — you MUST follow all of these
-1. NO ES6 modules — no import or export statements
-2. Use var for variables and top-level function declarations (no let/const at top level)
-3. Every function referenced from an HTML onclick/onchange attribute MUST be a top-level function declaration
-4. NO arrow functions in HTML attribute handlers
-5. jQuery is available as $ if needed, but plain JavaScript is preferred
-6. Always declare var startTime = Date.now(); at the top of the JS and pass timeSpent
-   in every submitInteraction call
-7. NO external resources — no images, fonts, scripts or stylesheets from the network;
-   everything self-contained
-8. The HTML must work inside a <div> — no <html>, <head> or <body> tags, and absolutely
-   NO <script> or <style> tags (JS and CSS go in their own blocks)
-9. Make the content clean and visually appealing, with unique CSS class names prefixed
-   by the component name to avoid collisions with platform styles
-10. The component must be fully usable with keyboard and mouse
-
-## KEEP IT COMPACT AND LIGHTWEIGHT — this is critical
-This renders INLINE inside a course unit, in the flow of a lesson the learner is
-reading. It is a small embedded activity a learner glances at and interacts with —
-NOT a standalone page, app, dashboard or game. Err strongly on the side of small.
-- Build ONE focused interaction. Do not add extra features, screens or decoration
-  beyond what the request needs.
-- Target a small footprint — roughly a few short lines of content plus the controls.
-  NEVER use full-viewport sizing (no 100vh / min-height: 100vh), hero banners,
-  splash screens, or large background blocks.
-- Use modest sizing: container padding around 12-20px, body text 14-16px, headings
-  ~16-20px, tight vertical spacing. No oversized fonts, no huge empty space.
-- Keep the markup shallow and the CSS short — only the rules needed for this one
-  component. Avoid multi-step wizards, tabs, grids of cards, animations or canvas
-  unless the request explicitly asks for them.
-- Prefer a single question / single decision / single short interaction that a
-  learner completes in a few seconds without scrolling.
+## Example: nothing to grade
+```js
+var steps = root.querySelectorAll('.ex-step');
+var seen = 0;
+steps.forEach(function (step) {
+  step.addEventListener('click', function () {
+    if (!step.classList.contains('ex-open')) { step.classList.add('ex-open'); seen += 1; }
+    if (seen === steps.length) { markComplete(); }
+  });
+});
+```
+(with "grading": "none" and "completion_mode": "manual")
 
 ## OUTPUT FORMAT
-Output EXACTLY four fenced code blocks in this order, with no other text before, between or after them:
-
-```html
-(the HTML markup)
-```
-
-```css
-(the raw CSS rules)
-```
-
-```js
-(the JavaScript)
-```
-
-```json
-{
-  "display_name": "Short title for this component",
-  "correct_answers": {
-    "answer": "the correct answer value, when there is a single gradable answer",
-    "correct_feedback": "Feedback shown when the learner is correct",
-    "incorrect_feedback": "Feedback shown when the learner is incorrect"
-  }
-}
-```
-
-Notes on the JSON block:
-- correct_answers may instead contain "fields": {"field_name": "expected value", ...}
-  when the component has multiple gradable inputs (partial credit is awarded proportionally)
-- When the component has no single matchable answer (simulations, explorations), include
-  only correct_feedback and incorrect_feedback and let the JavaScript decide correctness
-  via the correct boolean
-- The JSON must be valid and parseable — no comments, no trailing commas
+Exactly four fenced blocks, in this order, and nothing else: ```html, ```css, ```js, ```json. The JSON block:
+{"display_name": "...", "grading": "activity" | "answer" | "fields" | "none",
+ "completion_mode": "on_submit" | "on_view" | "manual",
+ "correct_answers": {"answer": "...", "fields": {"name": "value"}, "correct_feedback": "...", "incorrect_feedback": "..."}}
+Include only the correct_answers keys your grading uses. Valid JSON: no comments, no trailing commas.
 """
 
 REFINE_INSTRUCTION = """## CURRENT CONTENT
-The component below already exists. Apply the author's requested changes to it,
-keeping everything else (including the display name and grading configuration)
-intact unless the author explicitly asks to change it, and return the COMPLETE
-updated component in the same four-block output format.
+The component below already exists. Apply the author's change to it and keep everything else (its title, grading
+and completion) unless the change asks otherwise. Return the COMPLETE updated component in the four-block format.
+If its code was written for page scope (inline handlers, top-level functions), rewrite it for block scope as
+described above.
 
 Current display_name: {display_name}
 
@@ -170,24 +177,44 @@ Current display_name: {display_name}
 {js_content}
 ```
 
-Current correct_answers (preserve these in your ```json block unless asked to change them):
+Current correct_answers (keep these unless the change asks otherwise):
 {correct_answers}
 """
 
+# The lesson around the block, so the activity fits it (blendxapi passes these).
+CONTEXT_FIELDS = (
+    ('course_title', 'Course'),
+    ('section_title', 'Section'),
+    ('subsection_title', 'Subsection'),
+    ('unit_title', 'Unit'),
+)
+MAX_READING_CHARS = 4000
 
-def build_generation_prompt(description, current_content=None):
-    """
-    Build the full LLM prompt for a generation or refinement request.
 
-    Args:
-        description (str): the author's free-form description of what they want
-        current_content (dict): optional existing component state. When provided,
-            the prompt asks the model to refine it instead of starting fresh.
-            Recognized keys: ``html_content``, ``css_content``, ``js_content``,
-            ``display_name`` and ``correct_answers`` — the last two are shown so a
-            cosmetic refinement does not wipe the author's grading setup.
+def _lesson_context(context):
+    """The lesson the block is in, for the prompt: its titles and the unit's nearby reading text."""
+    context = context or {}
+    lines = ['%s: %s' % (label, context[key]) for key, label in CONTEXT_FIELDS if context.get(key)]
+    reading = (context.get('reading') or '').strip()
+    if reading:
+        lines.append('Reading in this unit (the activity should practise it):\n"""\n%s\n"""'
+                     % reading[:MAX_READING_CHARS])
+    if context.get('graded') is True:
+        lines.append('The author wants it graded.')
+    elif context.get('graded') is False:
+        lines.append('The author does not want it graded: use "grading": "none".')
+    return ('## THE LESSON\n' + '\n'.join(lines)) if lines else ''
+
+
+def build_messages(description, current_content=None, context=None):
     """
-    parts = [SYSTEM_PROMPT]
+    The chat messages for a generation or refinement: the instructions as the system message, then the lesson, the
+    current content (when refining) and the author's request.
+    """
+    parts = []
+    lesson = _lesson_context(context)
+    if lesson:
+        parts.append(lesson)
     if current_content:
         correct_answers = current_content.get('correct_answers') or {}
         parts.append(REFINE_INSTRUCTION.format(
@@ -199,8 +226,27 @@ def build_generation_prompt(description, current_content=None):
         ))
         parts.append('## AUTHOR REQUEST\n' + description.strip())
     else:
-        parts.append('## AUTHOR REQUEST\nGenerate an interactive component for: ' + description.strip())
-    return '\n\n'.join(parts)
+        parts.append('## AUTHOR REQUEST\nWrite an interactive activity for: ' + description.strip())
+    return [
+        {'role': 'system', 'content': SYSTEM_PROMPT},
+        {'role': 'user', 'content': '\n\n'.join(parts)},
+    ]
+
+
+def build_generation_prompt(description, current_content=None, context=None):
+    """The messages as one prompt, for a provider that takes a single prompt (before messages existed)."""
+    return '\n\n'.join(message['content'] for message in build_messages(description, current_content, context))
+
+
+_ROLE_LABELS = {'system': 'INSTRUCTIONS', 'user': 'AUTHOR', 'assistant': 'YOUR EARLIER ANSWER'}
+
+
+def _as_prompt(messages):
+    """The conversation as one prompt, each turn labelled, for a provider that takes a single prompt."""
+    if len(messages) <= 2:
+        return '\n\n'.join(message['content'] for message in messages)
+    return '\n\n'.join('=== %s ===\n%s' % (_ROLE_LABELS.get(message['role'], message['role'].upper()), message['content'])
+                       for message in messages)
 
 
 def _extract_block(text, kind):
@@ -278,29 +324,25 @@ def parse_generation_response(text):
         raise AIGenerationError(
             'The AI response did not contain a JavaScript block. Please try again.'
         )
-    if 'submitInteraction(' not in js_content:
-        raise AIGenerationError(
-            'The generated JavaScript never calls submitInteraction(), so learner '
-            'responses would not be tracked. Please try again.'
-        )
-    if re.search(r'<\s*(script|style)\b', html_content, re.IGNORECASE):
-        raise AIGenerationError(
-            'The generated HTML embeds <script> or <style> tags; JavaScript and CSS '
-            'must stay in their own fields. Please try again.'
-        )
+    # Everything else (submitInteraction or markComplete called, no <script>/<style> in the HTML, ...) is a check in
+    # checks.py, which the generator repairs.
 
     metadata = _parse_metadata(_extract_block(text, 'json'))
     display_name = metadata.get('display_name', '')
     if not isinstance(display_name, str):
         display_name = ''
     correct_answers = _normalize_correct_answers(metadata.get('correct_answers'))
+    grading = metadata.get('grading') if metadata.get('grading') in ('activity', 'answer', 'fields', 'none') else None
+    completion = metadata.get('completion_mode')
+    completion = completion if completion in ('on_submit', 'on_view', 'manual') else 'on_submit'
 
     # The block is always scored (has_score=True) and the validated JS always
     # calls submitInteraction with a `correct` boolean, so grade publication must
     # be on for the earned score to reach the gradebook. This matches the Studio
     # UI's "None (JS controls grading)" state (auto-grade on + mode none); the
     # matching mode itself is derived from correct_answers in the grading form.
-    auto_grade_enabled = True
+    # "grading": "none" (an exploration) is the one way it isn't.
+    auto_grade_enabled = grading != 'none'
 
     return {
         'html_content': html_content,
@@ -309,12 +351,14 @@ def parse_generation_response(text):
         'display_name': display_name.strip(),
         'correct_answers': correct_answers,
         'auto_grade_enabled': auto_grade_enabled,
+        'completion_mode': completion,
+        'metadata': {'correct_answers': correct_answers, 'completion_mode': completion, 'grading': grading},
     }
 
 
-def call_llm(ai_config, prompt):
+def call_llm(ai_config, messages):
     """
-    Send ``prompt`` to an OpenAI-compatible chat-completions endpoint.
+    Send ``messages`` (or one prompt) to an OpenAI-compatible chat-completions endpoint.
 
     ``ai_config`` keys: ``api_url`` (required), ``api_key``, ``model``,
     ``extra_headers`` (e.g. Portkey routing headers), ``timeout``,
@@ -335,7 +379,8 @@ def call_llm(ai_config, prompt):
 
     payload = {
         'model': ai_config.get('model', ''),
-        'messages': [{'role': 'user', 'content': prompt}],
+        # A prompt (str) is one user message, as before.
+        'messages': [{'role': 'user', 'content': messages}] if isinstance(messages, str) else messages,
         'temperature': ai_config.get('temperature', DEFAULT_TEMPERATURE),
         'max_tokens': ai_config.get('max_tokens', DEFAULT_MAX_TOKENS),
     }
@@ -397,22 +442,80 @@ def _resolve_provider(dotted_path):
         ) from exc
 
 
-def generate_content(ai_config, description, current_content=None, context=None):
-    """
-    Generate (or refine) interactive content and return XBlock field values.
+MAX_REPAIRS = 2
 
-    When ``ai_config['provider']`` names a dotted-path callable, generation is
-    delegated to it — this is the seam deployments use to route through their
-    own AI stack (per-org credentials, credit accounting). The callable is
-    invoked as ``provider(prompt=..., config=..., context=...)`` and must
-    return the raw LLM response text. Otherwise the built-in HTTP client is
-    used.
-    """
-    prompt = build_generation_prompt(description, current_content)
+
+def _accepts_messages(provider):
+    """Whether a provider takes ``messages`` (blendxai since product-docs#247 R4); an older one takes a prompt only."""
+    try:
+        parameters = inspect.signature(provider).parameters
+    except (TypeError, ValueError):
+        return False
+    return 'messages' in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+
+
+def _ask(ai_config, messages, context):
+    """One model call with the whole conversation; the raw text back."""
     provider_path = ai_config.get('provider')
     if provider_path:
-        provider = _resolve_provider(provider_path)
-        raw_response = provider(prompt=prompt, config=ai_config, context=context or {})
-    else:
-        raw_response = call_llm(ai_config, prompt)
-    return parse_generation_response(raw_response or '')
+        # A dotted path (deployment settings) or, for a caller in-process, the callable itself.
+        provider = provider_path if callable(provider_path) else _resolve_provider(provider_path)
+        if _accepts_messages(provider):
+            return provider(prompt=_as_prompt(messages), config=ai_config, context=context, messages=messages) or ''
+        return provider(prompt=_as_prompt(messages), config=ai_config, context=context) or ''
+    return call_llm(ai_config, messages) or ''
+
+
+def generate_content(ai_config, description, current_content=None, context=None):
+    """
+    Generate (or refine) interactive content and return XBlock field values, with the checks it was given.
+
+    The draft is checked (``checks.check_content``: syntax as the runtime runs it, element ids, block-scope rules,
+    grading keys) and anything that fails goes back to the model, up to MAX_REPAIRS times. A draft that still fails
+    is returned all the same, with its failing checks, for the author to fix or discard (the user's call, 30 Nov:
+    it is shown, and its credits are charged like any other).
+
+    When ``ai_config['provider']`` names a dotted-path callable, each call goes to it: the seam deployments use to
+    route through their own AI stack (per-org credentials, credit accounting). It is called as
+    ``provider(prompt=..., config=..., context=..., messages=...)``, or without ``messages`` when it doesn't take
+    them, and returns the raw response text. Otherwise the built-in HTTP client is used.
+
+    ``context`` is the request (usage_id, user_id, username) and, optionally, the lesson: course_title,
+    section_title, subsection_title, unit_title, reading, graded.
+    """
+    context = context or {}
+    messages = build_messages(description, current_content, context)
+    rounds = 0
+    best = None  # the last draft that parsed, with its checks: what the author gets if a repair can't be had
+
+    def finish(draft, problems):
+        draft = dict(draft)
+        draft.pop('metadata', None)
+        draft.update({'script_scope': 'block', 'checks': problems, 'repairs': rounds})
+        return draft
+
+    while True:
+        try:
+            raw = _ask(ai_config, messages, context)
+        except AIGenerationError:
+            # A repair call that fails (the credits ran out, the service is down) doesn't lose the draft already made.
+            if best is None:
+                raise
+            return finish(*best)
+        try:
+            result = parse_generation_response(raw)
+        except AIGenerationError as error:
+            if rounds >= MAX_REPAIRS:
+                if best is None:
+                    raise
+                return finish(*best)
+            problems = [{'check': 'format', 'ok': False, 'message': str(error)}]
+        else:
+            problems = checks.check_content(result['html_content'], result['css_content'], result['js_content'],
+                                            result['metadata'], scope='block')
+            best = (result, problems)
+            if not checks.failures(problems) or rounds >= MAX_REPAIRS:
+                return finish(result, problems)
+        rounds += 1
+        messages = messages + [{'role': 'assistant', 'content': raw},
+                               {'role': 'user', 'content': checks.repair_request(problems)}]

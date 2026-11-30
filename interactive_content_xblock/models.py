@@ -80,6 +80,24 @@ class InteractiveContentXBlockModelMixin(object):
         multiline_editor=True,
     )
 
+    # How the JavaScript runs (public/js/runtime.js). "block": in a function of its own, given this block's root,
+    # submitInteraction and markComplete, after the HTML is on the page. "page": at the page's top level, as content
+    # written before block scope did (its top-level functions serve inline onclick handlers). The default keeps
+    # existing blocks as they are; new content (Blend-ed v5, the AI generator) is written for block scope.
+    script_scope = String(
+        display_name=_('Script scope'),
+        help=_(
+            '"Block": the JavaScript runs inside this block only; use root, submitInteraction and markComplete. '
+            '"Page": it runs at the top level of the page, as before; inline onclick handlers can call its functions.'
+        ),
+        default='page',
+        values=[
+            {'display_name': _('Block (this block only)'), 'value': 'block'},
+            {'display_name': _('Page (top level, as before)'), 'value': 'page'},
+        ],
+        scope=Scope.content,
+    )
+
     # Configuration fields
     enable_debug_mode = Boolean(
         display_name=_('Enable Debug Mode'),
