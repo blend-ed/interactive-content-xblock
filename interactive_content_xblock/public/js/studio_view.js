@@ -213,21 +213,21 @@ function StudioView(runtime, element) {
 
         if (!htmlContent.trim()) return '';
 
-        // Prevent a literal closing tag inside author/AI CSS or JS from breaking
-        // out of the <style>/<script> element and corrupting the preview markup.
-        var safeCss = cssContent.replace(/<\/(style)/gi, '<\\/$1');
-        var safeJs = jsContent.replace(/<\/(script)/gi, '<\\/$1');
+        // The preview runs the learners' runtime (public/js/runtime.js) with the code in its scope, so it behaves as
+        // the learner page does. Values go in as JSON, with "</" written "<\/" so nothing can close the <script>.
+        var runtimeUrl = $(element).find('#settings-tab').attr('data-runtime-url') || '';
+        var scope = $(element).find('#xb_script_scope').val() || 'page';
+        var json = function(value) { return JSON.stringify(value).replace(/<\//g, '<\\/'); };
 
-        return '<!DOCTYPE html><html><head>' +
-            '<style>' + safeCss + '</style>' +
-            '</head><body>' +
-            htmlContent +
-            '<script>' +
-            'window.submitInteraction = function(data) {' +
-                'window.parent.postMessage({ type: "studio-test-grading", payload: data }, "*");' +
-            '};' +
-            safeJs +
-            '<\/script>' +
+        return '<!DOCTYPE html><html><head></head><body>' +
+            '<div id="icx-root">' + htmlContent + '</div>' +
+            '<script src="' + runtimeUrl.replace(/"/g, '&quot;') + '"><\/script>' +
+            '<script>window.InteractiveContentRuntime.mount(document.getElementById("icx-root"), {' +
+                'id: "studio-preview", scope: ' + json(scope) + ', css: ' + json(cssContent) +
+                ', js: ' + json(jsContent) + ',' +
+                'submit: function (data) { window.parent.postMessage({ type: "studio-test-grading", payload: data }, "*"); },' +
+                'markComplete: function () {}' +
+            '});<\/script>' +
             '</body></html>';
     }
 
@@ -392,6 +392,13 @@ function StudioView(runtime, element) {
         $(element).find('textarea[name=xb_html_content]').val(response.html_content || '');
         $(element).find('textarea[name=xb_css_content]').val(response.css_content || '');
         $(element).find('textarea[name=xb_js_content]').val(response.js_content || '');
+        // The generator writes for block scope: the scope travels with the code it wrote.
+        if (response.script_scope) {
+            $(element).find('#xb_script_scope').val(response.script_scope);
+        }
+        if (response.completion_mode) {
+            $(element).find('#xb_completion_mode').val(response.completion_mode).trigger('change');
+        }
         if (response.display_name) {
             $(element).find('input[name=xb_display_name]').val(response.display_name);
         }
@@ -457,6 +464,7 @@ function StudioView(runtime, element) {
             html_content: $(element).find('textarea[name=xb_html_content]').val(),
             css_content: $(element).find('textarea[name=xb_css_content]').val(),
             js_content: $(element).find('textarea[name=xb_js_content]').val(),
+            script_scope: $(element).find('#xb_script_scope').val() || 'page',
             weight: parseInt($(element).find('input[name=xb_weight]').val()) || 1,
             enable_debug_mode: $(element).find('#xb_enable_debug_mode').val() === '1',
             auto_grade_enabled: $(element).find('#xb_auto_grade_enabled').val() === '1',

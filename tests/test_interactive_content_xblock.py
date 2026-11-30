@@ -255,6 +255,28 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         self.assertIn('data-completion-mode="on_view"', fragment.content)
         self.assertIn('data-view-delay-ms="5000"', fragment.content)
 
+    def test_student_view_keeps_a_closing_script_tag_inside_the_code(self):
+        """A "</script>" in the author's code can't end the view's script element early (product-docs#247 R4)."""
+        self.xblock.html_content = '<p>x</p>'
+        self.xblock.js_content = 'var tag = "</script><img src=x onerror=alert(1)>"; var half = 1</2;'
+        self.xblock.css_content = 'p::after { content: "</style>"; }'
+        content = self.xblock.student_view().content
+        self.assertIn('var tag = "<\\/script><img src=x onerror=alert(1)>"; var half = 1</2;', content)
+        self.assertIn('content: "<\\/style>"', content)
+        self.assertNotIn('"</script>', content)
+
+    def test_student_view_carries_the_script_scope(self):
+        self.xblock.html_content = '<p>x</p>'
+        self.assertIn('data-script-scope="page"', self.xblock.student_view().content)
+        self.xblock.script_scope = 'block'
+        self.assertIn('data-script-scope="block"', self.xblock.student_view().content)
+
+    def test_studio_submit_saves_the_script_scope_and_refuses_others(self):
+        call_json_handler(self.xblock.studio_submit, {'html_content': '<div>x</div>', 'script_scope': 'block'})
+        self.assertEqual(self.xblock.script_scope, 'block')
+        call_json_handler(self.xblock.studio_submit, {'html_content': '<div>x</div>', 'script_scope': 'global'})
+        self.assertEqual(self.xblock.script_scope, 'page')
+
     def test_studio_submit_persists_completion_mode(self):
         """studio_submit persists completion config"""
         response = call_json_handler(self.xblock.studio_submit, {

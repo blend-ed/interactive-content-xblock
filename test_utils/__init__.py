@@ -81,17 +81,17 @@ FAKE_PROVIDER_CALLS = []
 # What fake_ai_provider returns. Tests may override.
 FAKE_PROVIDER_RESPONSE = (
     '```html\n'
-    '<div class="quiz"><button onclick="submitAnswer(\'A\')">A</button></div>\n'
+    '<div class="qz-quiz"><button type="button" class="qz-opt">A</button></div>\n'
     '```\n\n'
     '```css\n'
     '.quiz { padding: 20px; }\n'
     '```\n\n'
     '```js\n'
     'var startTime = Date.now();\n'
-    'function submitAnswer(answer) {\n'
-    '  submitInteraction({answer: answer, correct: answer === "A",'
+    'root.querySelector(".qz-opt").addEventListener("click", function () {\n'
+    '  submitInteraction({answer: "A", correct: true,'
     ' timeSpent: Math.round((Date.now() - startTime) / 1000)});\n'
-    '}\n'
+    '});\n'
     '```'
 )
 

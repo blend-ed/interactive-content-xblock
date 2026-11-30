@@ -14,43 +14,32 @@ function InteractiveContentXBlockView(runtime, element) {
 
     // Initialize the view
     function initializeView() {
-        // Set up global APIs BEFORE author JS runs
-        window.submitInteraction = submitInteraction;
-        window.markComplete = markComplete;
-
-        // Initialize author's CSS and JS
         initializeAuthorContent();
-
         // Auto-complete on view for simulation-style blocks
         startViewTracker();
     }
 
-    // Initialize author's CSS and JavaScript content
+    // Run the author's CSS and JavaScript with the block's runtime (public/js/runtime.js), in the block's scope:
+    // "block" for new content, "page" (top level, as before) for content written before block scope existed.
     function initializeAuthorContent() {
-        var cssElement = element.querySelector('#author-css');
         var jsElement = element.querySelector('#author-js');
-
-        if (cssElement && cssElement.textContent.trim()) {
-            var style = document.createElement('style');
-            style.textContent = cssElement.textContent;
-            element.appendChild(style);
+        var content = element.querySelector('#interactive-content') || root;
+        if (!root || !window.InteractiveContentRuntime) {
+            return;
         }
-
-        if (jsElement && jsElement.textContent.trim()) {
-            try {
-                // Append as a <script> to document.head so function
-                // declarations land in true global scope — accessible
-                // to onclick handlers in both LMS and Studio iframe.
-                var script = document.createElement('script');
-                script.textContent = jsElement.textContent;
-                document.head.appendChild(script);
-            } catch (e) {
-                console.error('InteractiveContentXBlock: Error executing author JavaScript:', e);
-            }
-        }
+        window.InteractiveContentRuntime.mount(content, {
+            id: root.getAttribute('data-block-id'),
+            scope: root.getAttribute('data-script-scope') || 'page',
+            // The author's CSS is already on the page (the view's <style id="author-css">), so it isn't added again.
+            css: '',
+            // The view writes "</script" as "<\/script" so the code can't close its element early: the same JavaScript.
+            js: jsElement ? jsElement.textContent : '',
+            submit: submitInteraction,
+            markComplete: markComplete,
+        });
     }
 
-    // Global submitInteraction function
+    // Send a learner's answer to this block's handler.
     function submitInteraction(data) {
         if (!runtime || !runtime.handlerUrl) {
             console.error('InteractiveContentXBlock: Runtime not available - cannot save interaction');

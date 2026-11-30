@@ -76,7 +76,7 @@
     display: none; margin-top: 12px; padding: 12px; border-radius: 9px; font-size: 0.9em;
   }
 </style>
-<div class="wrapper-comp-settings is-active editor-with-buttons" id="settings-tab">
+<div class="wrapper-comp-settings is-active editor-with-buttons" id="settings-tab" data-runtime-url="{{ runtime_url }}">
   <ul class="list-input settings-list">
     {% if ai_enabled %}
     {# ── AI Content Generation ── #}
@@ -156,6 +156,17 @@
         </select>
       </div>
       <span class="tip setting-help">{% trans "How this block is marked complete. Use 'On view' for simulations with no submission." %}</span>
+    </li>
+
+    <li class="field comp-setting-entry is-set">
+      <div class="wrapper-comp-setting">
+        <label class="label setting-label" for="xb_script_scope">{% trans "Script scope" %}</label>
+        <select class="input setting-input" name="xb_script_scope" id="xb_script_scope">
+          <option value="block" {% if script_scope == 'block' %}selected{% endif %}>{% trans "Block (this block only)" %}</option>
+          <option value="page" {% if script_scope != 'block' %}selected{% endif %}>{% trans "Page (top level, as before)" %}</option>
+        </select>
+      </div>
+      <span class="tip setting-help">{% trans "Block: the JavaScript runs inside this block only and uses root, submitInteraction and markComplete. Page: it runs at the top level of the page, as before, so inline onclick handlers can call its functions." %}</span>
     </li>
 
     <li class="field comp-setting-entry is-set" id="view-delay-wrapper">

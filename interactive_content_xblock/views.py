@@ -4,6 +4,7 @@ Handle view logic for the InteractiveContentXBlock
 import json
 import datetime
 import logging
+import re
 
 from django.conf import settings as django_settings
 from xblock.core import XBlock
@@ -27,6 +28,9 @@ except ModuleNotFoundError:  # pragma: no cover
 
 # Initialize logger
 log = logging.getLogger(__name__)
+
+_CLOSING_SCRIPT = re.compile(r'</(script)', re.IGNORECASE)
+_CLOSING_STYLE = re.compile(r'</(style)', re.IGNORECASE)
 
 
 class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
@@ -56,6 +60,7 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         'html_content',
         'css_content',
         'js_content',
+        'script_scope',
         'enable_debug_mode',
         'auto_grade_enabled',
         'weight',
@@ -97,8 +102,11 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             'block_id': str(self.location),
             'display_name': self.display_name,
             'html_content': self.html_content,
-            'css_content': self.css_content,
-            'js_content': self.js_content,
+            # They sit in a <style> and a <script type="text/plain">, so a "</style" or "</script" in them would end
+            # that element early: written "<\/style" / "<\/script", the same CSS and JavaScript wherever they appear.
+            'css_content': _CLOSING_STYLE.sub(r'<\\/\1', self.css_content or ''),
+            'js_content': _CLOSING_SCRIPT.sub(r'<\\/\1', self.js_content or ''),
+            'script_scope': self.script_scope if self.script_scope in ('block', 'page') else 'page',
             'enable_debug_mode': self.enable_debug_mode,
             'show_feedback_to_learners': self.show_feedback_to_learners,
             'show_previous_response': self.show_previous_response,
@@ -128,6 +136,7 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         # Create fragment
         frag = Fragment(template)
         frag.add_css(self.resource_string("static/css/interactive_content_xblock.css"))
+        frag.add_javascript(self.resource_string("public/js/runtime.js"))
         frag.add_javascript(self.resource_string("public/js/interactive_content_xblock.js"))
         frag.initialize_js('InteractiveContentXBlockView')
 
@@ -171,10 +180,13 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         context.update({
             'ai_enabled': bool(ai_config.get('api_url') or ai_config.get('provider')),
             'block_id': str(self.location),
+            # The preview runs the learners' runtime (public/js/runtime.js), not a copy of it.
+            'runtime_url': self.runtime.local_resource_url(self, 'public/js/runtime.js'),
             'display_name': self.display_name,
             'html_content': self.html_content,
             'css_content': self.css_content,
             'js_content': self.js_content,
+            'script_scope': self.script_scope if self.script_scope in ('block', 'page') else 'page',
             'enable_debug_mode': self.enable_debug_mode,
             'auto_grade_enabled': self.auto_grade_enabled,
             'weight': self.weight,
@@ -434,6 +446,7 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
                 'user_id': user.opt_attrs.get('edx-platform.user_id') if user else None,
                 'username': user.opt_attrs.get('edx-platform.username') if user else None,
             }
+            request_context.update(self._lesson())
             result = generate_content(ai_config, prompt, current_content, request_context)
         except AIGenerationError as exc:
             return {'status': 'error', 'message': str(exc)}
@@ -443,6 +456,22 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
 
         result['status'] = 'ok'
         return result
+
+    def _lesson(self):
+        """The titles of the course, section, subsection and unit this block is in, for the AI prompt."""
+        found = {}
+        names = {'vertical': 'unit_title', 'sequential': 'subsection_title', 'chapter': 'section_title',
+                 'course': 'course_title'}
+        try:
+            block = self.get_parent()
+            while block is not None:
+                key = names.get(getattr(block.location, 'block_type', None))
+                if key and getattr(block, 'display_name', None):
+                    found[key] = block.display_name
+                block = block.get_parent()
+        except Exception:  # pylint: disable=broad-except
+            log.debug("No lesson context for %s", str(self.location))
+        return found
 
     @XBlock.json_handler
     def studio_submit(self, data, suffix=''):
@@ -457,6 +486,8 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
         self.html_content = data.get('html_content', '')
         self.css_content = data.get('css_content', '')
         self.js_content = data.get('js_content', '')
+        scope = data.get('script_scope', self.script_scope)
+        self.script_scope = scope if scope in ('block', 'page') else 'page'
         self.weight = int(data.get('weight', 1))
         self.enable_debug_mode = data.get('enable_debug_mode', False)
         self.auto_grade_enabled = data.get('auto_grade_enabled', False)

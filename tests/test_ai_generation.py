@@ -34,13 +34,14 @@ def fenced(html='', css='', js='', meta=''):
     return '\n\n'.join(parts)
 
 
-VALID_HTML = '<div class="quiz"><button onclick="submitAnswer(\'A\')">A</button></div>'
+# Written for block scope (public/js/runtime.js): events wired in the script, elements found from root.
+VALID_HTML = '<div class="qz-quiz"><button type="button" class="qz-opt">A</button></div>'
 VALID_JS = (
     'var startTime = Date.now();\n'
-    'function submitAnswer(answer) {\n'
-    '  submitInteraction({answer: answer, correct: answer === "A",'
+    'root.querySelector(".qz-opt").addEventListener("click", function () {\n'
+    '  submitInteraction({answer: "A", correct: true,'
     ' timeSpent: Math.round((Date.now() - startTime) / 1000)});\n'
-    '}'
+    '});'
 )
 VALID_CSS = '.quiz { padding: 20px; }'
 
@@ -132,22 +133,15 @@ class TestParseGenerationResponse(unittest.TestCase):
         with self.assertRaises(AIGenerationError):
             parse_generation_response('```html\n' + VALID_HTML + '\n```')
 
-    def test_js_without_submit_interaction_raises(self):
-        """Generated JS that never calls submitInteraction() is rejected."""
-        with self.assertRaises(AIGenerationError):
-            parse_generation_response(fenced(VALID_HTML, VALID_CSS, 'var x = 1;'))
+    def test_parsing_leaves_the_content_rules_to_the_checks(self):
+        """A draft that breaks a rule (no submitInteraction, a <script> in the HTML) parses: checks.py says why."""
+        result = parse_generation_response(fenced('<div><script>alert(1)</script></div>', VALID_CSS, 'var x = 1;'))
+        self.assertEqual(result['js_content'], 'var x = 1;')
 
-    def test_html_with_script_tag_raises(self):
-        """Script tags inside the HTML block are rejected (JS belongs in the JS block)."""
-        bad_html = '<div><script>alert(1)</script></div>'
-        with self.assertRaises(AIGenerationError):
-            parse_generation_response(fenced(bad_html, VALID_CSS, VALID_JS))
-
-    def test_html_with_style_tag_raises(self):
-        """Style tags inside the HTML block are rejected (CSS belongs in the CSS block)."""
-        bad_html = '<div><style>.x{}</style></div>'
-        with self.assertRaises(AIGenerationError):
-            parse_generation_response(fenced(bad_html, VALID_CSS, VALID_JS))
+    def test_grading_none_turns_auto_grade_off(self):
+        meta = json.dumps({'grading': 'none', 'completion_mode': 'manual'})
+        result = parse_generation_response(fenced(VALID_HTML, VALID_CSS, 'markComplete();', meta))
+        self.assertEqual((result['auto_grade_enabled'], result['completion_mode']), (False, 'manual'))
 
     def test_malformed_metadata_is_dropped(self):
         """An unparseable JSON block degrades to empty metadata, not an error."""
@@ -227,12 +221,18 @@ class TestBuildGenerationPrompt(unittest.TestCase):
         self.assertIn('timeSpent', prompt)
 
     def test_states_the_runtime_rules(self):
-        """The prompt carries the XBlock runtime constraints for generated JS."""
+        """The prompt says how the code really runs: block scope, root, no inline handlers, no ready wrappers."""
         prompt = build_generation_prompt('anything')
-        # ES5-only, global function declarations, self-contained output
-        self.assertIn('var', prompt)
-        self.assertIn('arrow function', prompt)
-        self.assertIn('external resources', prompt.lower())
+        self.assertIn('(function (root, submitInteraction, markComplete)', prompt)
+        self.assertIn('NEVER use inline', prompt)
+        self.assertIn('DOMContentLoaded', prompt)
+        self.assertIn('returns nothing', prompt)
+
+    def test_the_lesson_reaches_the_prompt(self):
+        prompt = build_generation_prompt('a quiz', context={'unit_title': 'Handling complaints',
+                                                            'reading': 'Acknowledge, apologise, act.'})
+        self.assertIn('Unit: Handling complaints', prompt)
+        self.assertIn('Acknowledge, apologise, act.', prompt)
 
     def test_requests_four_fenced_blocks(self):
         """The prompt demands the exact output format the parser expects."""
@@ -440,7 +440,9 @@ class TestGenerateContent(unittest.TestCase):
         generate_content(self.config, 'a quiz about volcanoes')
 
         _, sent = sent_request(mock_urlopen)
-        self.assertIn('a quiz about volcanoes', sent['messages'][0]['content'])
+        self.assertEqual([m['role'] for m in sent['messages']], ['system', 'user'])
+        self.assertIn('a quiz about volcanoes', sent['messages'][1]['content'])
+        self.assertEqual(sent['temperature'], 0.2)
 
     @patch('interactive_content_xblock.ai.urllib.request.urlopen')
     def test_provider_callable_bypasses_http(self, mock_urlopen):
@@ -455,6 +457,65 @@ class TestGenerateContent(unittest.TestCase):
         recorded = test_utils.FAKE_PROVIDER_CALLS[0]
         self.assertIn('a quiz', recorded['prompt'])
         self.assertEqual(recorded['context'], {'user_id': 7})
+        self.assertEqual(result['script_scope'], 'block')
+
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_a_failing_draft_goes_back_for_repair(self, mock_urlopen):
+        """A draft with an inline handler is sent back with why; the repaired one is returned with its checks."""
+        bad = fenced('<button onclick="go()" class="qz-opt">A</button>', VALID_CSS, VALID_JS)
+        mock_urlopen.side_effect = [openai_style_response(bad), openai_style_response(self.valid_response)]
+        result = generate_content(self.config, 'a quiz')
+        self.assertEqual(mock_urlopen.call_count, 2)
+        _, repair = sent_request(mock_urlopen)
+        self.assertEqual([m['role'] for m in repair['messages']], ['system', 'user', 'assistant', 'user'])
+        self.assertIn('inline handlers', repair['messages'][3]['content'])
+        self.assertEqual(result['repairs'], 1)
+        self.assertFalse([check for check in result['checks'] if check['ok'] is False])
+
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_a_draft_still_failing_after_two_repairs_is_returned_with_its_failures(self, mock_urlopen):
+        bad = fenced('<button onclick="go()" class="qz-opt">A</button>', VALID_CSS, VALID_JS)
+        mock_urlopen.side_effect = [openai_style_response(bad) for _ in range(3)]
+        result = generate_content(self.config, 'a quiz')
+        self.assertEqual((mock_urlopen.call_count, result['repairs']), (3, 2))
+        self.assertIn('no_inline_handlers', [check['check'] for check in result['checks'] if check['ok'] is False])
+
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_a_repair_call_that_fails_keeps_the_draft(self, mock_urlopen):
+        """The credits run out (or the service fails) during a repair: the draft already made is still returned."""
+        bad = fenced('<button onclick="go()" class="qz-opt">A</button>', VALID_CSS, VALID_JS)
+        mock_urlopen.side_effect = [openai_style_response(bad), urllib.error.URLError('down')]
+        result = generate_content(self.config, 'a quiz')
+        self.assertEqual((result['repairs'], result['html_content']),
+                         (1, '<button onclick="go()" class="qz-opt">A</button>'))
+
+    @patch('interactive_content_xblock.ai.urllib.request.urlopen')
+    def test_an_advisory_check_never_pays_for_a_repair(self, mock_urlopen):
+        """An id the script makes itself fails the advisory element check, which isn't sent back to the model."""
+        js = ('var box = document.createElement("div"); box.id = "qz-made"; root.appendChild(box);\n'
+              'document.getElementById("qz-made");\n' + VALID_JS)
+        mock_urlopen.return_value = openai_style_response(fenced(VALID_HTML, VALID_CSS, js))
+        result = generate_content(self.config, 'a quiz')
+        self.assertEqual(mock_urlopen.call_count, 1)
+        self.assertTrue(any(c['check'] == 'element_ids' and c['ok'] is False and c['advisory']
+                            for c in result['checks']))
+
+    def test_a_single_prompt_labels_each_turn_of_a_repair(self):
+        from interactive_content_xblock.ai import _as_prompt
+        prompt = _as_prompt([{'role': 'system', 'content': 'S'}, {'role': 'user', 'content': 'U'},
+                             {'role': 'assistant', 'content': 'A'}, {'role': 'user', 'content': 'fix'}])
+        self.assertIn('=== YOUR EARLIER ANSWER ===\nA', prompt)
+
+    def test_a_provider_that_takes_messages_gets_them(self):
+        calls = []
+
+        def provider(prompt, config, context, messages=None):
+            calls.append(messages)
+            return self.valid_response
+
+        with patch('interactive_content_xblock.ai._resolve_provider', return_value=provider):
+            generate_content({'provider': 'x.y'}, 'a quiz')
+        self.assertEqual(calls[0][0]['role'], 'system')
 
     def test_unresolvable_provider_raises(self):
         """A bad provider path is an author-visible error."""
