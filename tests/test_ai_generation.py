@@ -506,6 +506,12 @@ class TestGenerateContent(unittest.TestCase):
                              {'role': 'assistant', 'content': 'A'}, {'role': 'user', 'content': 'fix'}])
         self.assertIn('=== YOUR EARLIER ANSWER ===\nA', prompt)
 
+    def test_a_provider_can_be_the_callable_itself(self):
+        calls = []
+        generate_content({'provider': lambda prompt, config, context: calls.append(prompt) or self.valid_response},
+                         'a quiz')
+        self.assertEqual(len(calls), 1)
+
     def test_a_provider_that_takes_messages_gets_them(self):
         calls = []
 

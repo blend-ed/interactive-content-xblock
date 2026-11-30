@@ -458,7 +458,8 @@ def _ask(ai_config, messages, context):
     """One model call with the whole conversation; the raw text back."""
     provider_path = ai_config.get('provider')
     if provider_path:
-        provider = _resolve_provider(provider_path)
+        # A dotted path (deployment settings) or, for a caller in-process, the callable itself.
+        provider = provider_path if callable(provider_path) else _resolve_provider(provider_path)
         if _accepts_messages(provider):
             return provider(prompt=_as_prompt(messages), config=ai_config, context=context, messages=messages) or ''
         return provider(prompt=_as_prompt(messages), config=ai_config, context=context) or ''
