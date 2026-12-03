@@ -31,6 +31,25 @@ class InteractiveContentXBlock(
     grading, or state restoration.
     """
 
+    def emit_completion(self, completion_percent):
+        """
+        Publish this block's completion (0.0 to 1.0) to the runtime.
+
+        ``CompletableXBlockMixin.emit_completion`` refuses to publish unless the
+        attribute ``completion_mode`` reads ``"completable"``. On this block that
+        name is the author's setting (``on_submit``, ``on_view`` or ``manual``),
+        so the mixin's version raised on every call and no learner was ever
+        marked complete (blend-ed/blendxapi#1596). The block is completable in
+        every one of those modes, so it publishes the event itself.
+
+        The setting keeps its name: course content, the editors and Blend-ed's
+        API all store and send it as ``completion_mode``.
+        """
+        if completion_percent is None or not 0.0 <= completion_percent <= 1.0:
+            raise ValueError(f"Completion percent must be in [0.0; 1.0] interval, {completion_percent} given")
+
+        self.runtime.publish(self, 'completion', {'completion': completion_percent})
+
     @staticmethod
     def workbench_scenarios():
         """Create canned scenarios for display in the workbench."""

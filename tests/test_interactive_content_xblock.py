@@ -4,6 +4,8 @@ Tests for InteractiveContentXBlock
 import unittest
 from unittest.mock import Mock, patch
 
+from xblock.completable import XBlockCompletionMode
+
 from interactive_content_xblock.xblocks import InteractiveContentXBlock
 from test_utils import call_json_handler, make_xblock
 
@@ -335,6 +337,123 @@ class TestInteractiveContentXBlock(unittest.TestCase):
 
         # Check that debug information is not included
         self.assertNotIn('Debug Information', fragment.content)
+
+
+class TestCompletionReachesTheRuntime(unittest.TestCase):
+    """
+    The block's completion, as the platform receives it (blend-ed/blendxapi#1596).
+
+    The tests above replace ``emit_completion`` with a mock, so they pass whether
+    or not the real one can publish. These leave it in place and read what
+    reaches ``runtime.publish``, which is where the LMS records a completion.
+    """
+
+    def setUp(self):
+        """A block with the real ``emit_completion`` and a recording runtime"""
+        self.xblock = make_xblock(
+            'interactive_content_xblock',
+            InteractiveContentXBlock,
+            {'display_name': 'Safe or unsafe?', 'weight': 1, 'auto_grade_enabled': False},
+        )
+        self.xblock.runtime.publish = Mock()
+
+    def published(self, event_type):
+        """The payloads published for ``event_type``, in order"""
+        return [call.args[2] for call in self.xblock.runtime.publish.call_args_list if call.args[1] == event_type]
+
+    def test_the_authors_setting_is_what_open_edx_reads_as_the_mode(self):
+        """Why the block publishes for itself: its setting has the name Open edX reads"""
+        for mode in ('on_submit', 'on_view', 'manual'):
+            self.xblock.completion_mode = mode
+            # Never "completable", which is what CompletableXBlockMixin.emit_completion insists on.
+            self.assertEqual(XBlockCompletionMode.get_mode(self.xblock), mode)
+        self.assertTrue(self.xblock.has_custom_completion)
+
+    def test_a_submit_publishes_completion(self):
+        """on_submit: the submit reaches the runtime as a completion of 1.0"""
+        response = call_json_handler(self.xblock.save_interaction, {'answer': 'unsafe', 'correct': True})
+
+        self.assertEqual(response['status'], 'ok')
+        self.assertEqual(self.published('completion'), [{'completion': 1.0}])
+        self.assertEqual(self.published('grade'), [])
+
+    def test_a_graded_submit_publishes_the_grade_and_completion(self):
+        """A score alone doesn't complete this block (it has custom completion), so both are published"""
+        self.xblock.auto_grade_enabled = True
+
+        call_json_handler(self.xblock.save_interaction, {'answer': 'unsafe', 'correct': True})
+
+        self.assertEqual(self.published('grade'), [{'value': 1.0, 'max_value': 1}])
+        self.assertEqual(self.published('completion'), [{'completion': 1.0}])
+
+    def test_every_submit_publishes_completion(self):
+        """A learner whose earlier submit was not recorded is completed by submitting again"""
+        call_json_handler(self.xblock.save_interaction, {'answer': 'safe', 'correct': False})
+        call_json_handler(self.xblock.save_interaction, {'answer': 'unsafe', 'correct': True})
+
+        self.assertEqual(self.published('completion'), [{'completion': 1.0}, {'completion': 1.0}])
+
+    def test_mark_complete_publishes_completion_once(self):
+        """on_view and manual: mark_complete reaches the runtime, once per learner"""
+        for mode in ('on_view', 'manual'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.xblock.completion_mode = mode
+
+                first = call_json_handler(self.xblock.mark_complete, {})
+                second = call_json_handler(self.xblock.mark_complete, {})
+
+                self.assertEqual(first, {'status': 'ok', 'already_complete': False})
+                self.assertEqual(second, {'status': 'ok', 'already_complete': True})
+                self.assertTrue(self.xblock.view_completed)
+                self.assertEqual(self.published('completion'), [{'completion': 1.0}])
+
+    def test_a_submit_does_not_complete_an_on_view_or_manual_block(self):
+        """Those modes complete through mark_complete only"""
+        for mode in ('on_view', 'manual'):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.xblock.completion_mode = mode
+
+                call_json_handler(self.xblock.save_interaction, {'answer': 'unsafe', 'correct': True})
+
+                self.assertEqual(self.published('completion'), [])
+
+    def test_completion_outside_zero_to_one_is_refused(self):
+        """The range check the mixin made is kept"""
+        for value in (None, -0.1, 1.5):
+            with self.assertRaises(ValueError):
+                self.xblock.emit_completion(value)
+        self.assertEqual(self.published('completion'), [])
+
+        self.xblock.emit_completion(0.0)
+        self.assertEqual(self.published('completion'), [{'completion': 0.0}])
+
+    def test_a_runtime_that_cannot_record_completion_keeps_the_answer(self):
+        """A failing completion write is logged; the learner's submit is still saved and answered"""
+        def publish(_block, event_type, _event):
+            if event_type == 'completion':
+                raise RuntimeError('completion store is away')
+
+        self.xblock.runtime.publish = Mock(side_effect=publish)
+
+        with self.assertLogs('interactive_content_xblock.views', level='ERROR') as logs:
+            response = call_json_handler(self.xblock.save_interaction, {'answer': 'unsafe', 'correct': True})
+
+        self.assertEqual(response['status'], 'ok')
+        self.assertEqual(self.xblock.learner_response, {'answer': 'unsafe', 'correct': True})
+        self.assertIn('Could not emit completion', logs.output[0])
+
+    def test_mark_complete_that_cannot_record_is_not_remembered_as_done(self):
+        """A failed mark_complete leaves the guard open, so the next view tries again"""
+        self.xblock.completion_mode = 'on_view'
+        self.xblock.runtime.publish = Mock(side_effect=RuntimeError('completion store is away'))
+
+        with self.assertLogs('interactive_content_xblock.views', level='ERROR'):
+            response = call_json_handler(self.xblock.mark_complete, {})
+
+        self.assertEqual(response['status'], 'error')
+        self.assertFalse(self.xblock.view_completed)
 
 
 if __name__ == '__main__':
