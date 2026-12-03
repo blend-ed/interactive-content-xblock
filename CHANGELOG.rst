@@ -14,6 +14,17 @@ Change Log
 Unreleased
 **********
 
+Fixed
+=====
+
+* **Completion is recorded.** No learner was ever marked complete on this block.
+  The author's setting ``completion_mode`` has the name Open edX reads as a
+  block's completion mode, so ``CompletableXBlockMixin.emit_completion`` refused
+  every call and the handlers only logged "Could not emit completion". The block
+  now publishes its completion itself. A learner who submitted before this fix
+  is completed by submitting again; ``on_view`` and ``manual`` blocks complete
+  at the learner's next view (blend-ed/blendxapi#1596).
+
 1.2.0 (2026-11-30)
 ******************
 
