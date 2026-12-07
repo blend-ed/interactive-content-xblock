@@ -28,7 +28,7 @@ DEFAULT_TIMEOUT = 120
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 8192
 
-# Characters the LLM may leak into JSON strings that json.loads rejects.
+
 def _fence(lang):
     """
     Compile a fenced-code-block pattern whose closing ``` is anchored to a line.
