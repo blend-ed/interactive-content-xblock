@@ -1,6 +1,7 @@
 """
 Tests for InteractiveContentXBlock
 """
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -454,6 +455,38 @@ class TestCompletionReachesTheRuntime(unittest.TestCase):
 
         self.assertEqual(response['status'], 'error')
         self.assertFalse(self.xblock.view_completed)
+
+
+class TestCorrectAnswersFromImport(unittest.TestCase):
+    """correct_answers held as a JSON string (a course import's OLX, Demo105 on Cloud) still grades (7 Dec 2026)."""
+
+    STORED = '{"fields":{"lift_knees":"pass","cpr_rate":"pass"},"correct_feedback":"All checks passed."}'
+
+    def make(self, correct_answers):
+        block = make_xblock('interactive_content_xblock', InteractiveContentXBlock, {
+            'html_content': '<div>Test</div>', 'auto_grade_enabled': True, 'weight': 6,
+            'correct_answers': correct_answers})
+        block.runtime.publish = Mock()
+        return block
+
+    def test_string_reads_as_dict(self):
+        block = self.make(self.STORED)
+        self.assertEqual(block.correct_answers['fields'], {'lift_knees': 'pass', 'cpr_rate': 'pass'})
+
+    def test_string_grades_instead_of_crashing(self):
+        block = self.make(self.STORED)
+        response = call_json_handler(block.save_interaction, {'lift_knees': 'pass', 'cpr_rate': 'pass'})
+        self.assertTrue(response['is_correct'])
+        self.assertEqual(response['feedback_message'], 'All checks passed.')
+
+    def test_double_encoded_olx_attribute_imports_as_dict(self):
+        field = InteractiveContentXBlock.fields['correct_answers']
+        olx = json.dumps(self.STORED)  # how a block that held a string exports it
+        self.assertEqual(field.from_json(field.from_string(olx))['fields']['cpr_rate'], 'pass')
+
+    def test_unusable_values_read_as_empty(self):
+        for value in ('not json', '[1, 2]', None, 7):
+            self.assertEqual(self.make(value).correct_answers, {})
 
 
 if __name__ == '__main__':
