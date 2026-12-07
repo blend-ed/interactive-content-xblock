@@ -4,6 +4,8 @@ Handle data access logic for the InteractiveContentXBlock
 from django.utils.translation import gettext_lazy as _
 from xblock.fields import Boolean, Float, Integer, JSONField, Scope, String
 
+from .answers import CorrectAnswersField
+
 
 class InteractiveContentXBlockModelMixin(object):
     """
@@ -155,7 +157,8 @@ class InteractiveContentXBlockModelMixin(object):
     )
 
     # New fields for correct answers and feedback
-    correct_answers = JSONField(
+    # Always a dict, even from an import whose OLX held it as a JSON string (answers.py).
+    correct_answers = CorrectAnswersField(
         display_name=_('Correct Answers'),
         help=_('JSON object defining correct answers for auto-grading'),
         default={},

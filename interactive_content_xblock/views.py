@@ -11,6 +11,7 @@ from xblock.core import XBlock
 from web_fragments.fragment import Fragment
 
 from .ai import AIGenerationError, generate_content
+from .answers import normalize_correct_answers
 try:
     # Older Open edX releases (Redwood and earlier) install a backported version of
     # importlib.resources: https://pypi.org/project/importlib-resources/
@@ -503,14 +504,7 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             self.view_completion_delay_ms = 3000
 
         # Handle correct_answers
-        correct_answers = data.get('correct_answers', {})
-        if isinstance(correct_answers, str):
-            try:
-                self.correct_answers = json.loads(correct_answers)
-            except json.JSONDecodeError:
-                self.correct_answers = {}
-        else:
-            self.correct_answers = correct_answers
+        self.correct_answers = normalize_correct_answers(data.get('correct_answers', {}))
 
         # Validate required fields
         if not self.html_content.strip():

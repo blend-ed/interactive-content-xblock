@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 
 from . import checks
+from .answers import _CONTROL_CHARS, normalize_correct_answers
 
 log = logging.getLogger(__name__)
 
@@ -26,9 +27,6 @@ DEFAULT_TIMEOUT = 120
 # Code wants little randomness (product-docs#247 R4); a deployment's `temperature` still wins.
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 8192
-
-# Characters the LLM may leak into JSON strings that json.loads rejects.
-_CONTROL_CHARS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 
 
 def _fence(lang):
@@ -279,22 +277,6 @@ def _parse_metadata(raw):
     return data if isinstance(data, dict) else {}
 
 
-def _normalize_correct_answers(value):
-    """Coerce the metadata's correct_answers into a dict the XBlock understands, or {}."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(_CONTROL_CHARS.sub('', value))
-        except json.JSONDecodeError:
-            return {}
-    if not isinstance(value, dict):
-        return {}
-    # ``fields`` must be a name -> expected-value map; drop other shapes (e.g. a
-    # bare list) so the Studio grading form and _evaluate_response stay consistent.
-    if 'fields' in value and not isinstance(value['fields'], dict):
-        value = {k: v for k, v in value.items() if k != 'fields'}
-    return value
-
-
 def parse_generation_response(text):
     """
     Parse an LLM response into InteractiveContentXBlock field values.
@@ -331,7 +313,7 @@ def parse_generation_response(text):
     display_name = metadata.get('display_name', '')
     if not isinstance(display_name, str):
         display_name = ''
-    correct_answers = _normalize_correct_answers(metadata.get('correct_answers'))
+    correct_answers = normalize_correct_answers(metadata.get('correct_answers'))
     grading = metadata.get('grading') if metadata.get('grading') in ('activity', 'answer', 'fields', 'none') else None
     completion = metadata.get('completion_mode')
     completion = completion if completion in ('on_submit', 'on_view', 'manual') else 'on_submit'
