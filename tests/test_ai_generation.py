@@ -339,14 +339,14 @@ class TestCallLLM(unittest.TestCase):
 
     @patch('interactive_content_xblock.ai.urllib.request.urlopen')
     def test_extra_headers_merged(self, mock_urlopen):
-        """extra_headers from config (e.g. Portkey x-portkey-*) reach the request."""
+        """extra_headers from config reach the request."""
         mock_urlopen.return_value = openai_style_response('ok')
-        self.config['extra_headers'] = {'x-portkey-provider': '@azure-test'}
+        self.config['extra_headers'] = {'x-example-provider': 'azure-test'}
 
         call_llm(self.config, 'p')
 
         request = mock_urlopen.call_args[0][0]
-        self.assertEqual(request.get_header('X-portkey-provider'), '@azure-test')
+        self.assertEqual(request.get_header('X-example-provider'), 'azure-test')
 
     @patch('interactive_content_xblock.ai.urllib.request.urlopen')
     def test_timeout_and_sampling_overridable(self, mock_urlopen):
