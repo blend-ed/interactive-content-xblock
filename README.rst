@@ -172,7 +172,7 @@ Enable it by adding deployment settings (LMS/CMS ``XBLOCK_SETTINGS``):
           api_key: "sk-..."
           model: "gpt-4.1"
           # optional:
-          extra_headers: {}        # e.g. Portkey x-portkey-* routing headers
+          extra_headers: {}        # extra request headers
           timeout: 60              # seconds
           temperature: 0.7
           max_tokens: 8192
