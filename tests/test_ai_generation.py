@@ -80,7 +80,7 @@ class TestParseGenerationResponse(unittest.TestCase):
     def test_auto_grade_enabled_for_js_controlled_grading(self):
         """A submitInteraction-driven component publishes grades even with feedback-only metadata.
 
-        The XBlock is always scored (has_score=True) and the generated JS always
+        The XBlock is scored while auto-grade is on (has_score follows it) and the generated JS always
         calls submitInteraction with a ``correct`` boolean, so grade publication
         must be on — matching the Studio UI's "None (JS controls grading)" state.
         """

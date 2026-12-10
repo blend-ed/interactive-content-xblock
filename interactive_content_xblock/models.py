@@ -7,6 +7,29 @@ from xblock.fields import Boolean, Float, Integer, JSONField, Scope, String
 from .answers import CorrectAnswersField
 
 
+class _ScoredWhenAutoGraded:
+    """
+    Descriptor behind ``has_score``: an instance is scored only when it grades.
+
+    The platform reads ``has_score`` in two ways, and both must keep working:
+
+    * on the **instance** (grades transformer, subsection grade, content gating,
+      Studio's graded/weight display, ...): ``True`` only while
+      ``auto_grade_enabled`` is on, because only then does the block publish a
+      grade. A block that is never graded must not add its weight to the
+      subsection's possible points.
+    * on the **class** (``lms.djangoapps.grades.scores`` builds the set of block
+      types that can hold a score from ``XBlock.load_classes()``): always
+      ``True``. If it were falsy here the whole block type would be dropped from
+      grading, including the blocks that do publish grades.
+    """
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return True
+        return bool(instance.auto_grade_enabled)
+
+
 class InteractiveContentXBlockModelMixin(object):
     """
     Handle data access for InteractiveContentXBlock instances
@@ -224,7 +247,8 @@ class InteractiveContentXBlockModelMixin(object):
     )
 
     # XBlock configuration
-    has_score = True
+    # Scored only when it publishes a grade (see _ScoredWhenAutoGraded).
+    has_score = _ScoredWhenAutoGraded()
     show_in_read_only_mode = True
 
     def is_staff(self):

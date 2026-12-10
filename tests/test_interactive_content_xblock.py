@@ -457,6 +457,96 @@ class TestCompletionReachesTheRuntime(unittest.TestCase):
         self.assertFalse(self.xblock.view_completed)
 
 
+class TestHasScoreFollowsAutoGrade(unittest.TestCase):
+    """
+    has_score is true only while the block publishes a grade (auto-grade on).
+
+    A scored block that never publishes a grade leaves its weight in the
+    subsection's possible points with nothing to earn it, so learners cannot
+    reach full marks. The platform reads ``has_score`` on the instance (grades
+    transformer, subsection grade, Studio) and on the class (the grades app's
+    set of block types that can hold a score), so both reads are covered.
+    """
+
+    def make(self, auto_grade_enabled):
+        block = make_xblock('interactive_content_xblock', InteractiveContentXBlock, {
+            'html_content': '<div>Test</div>', 'weight': 5, 'auto_grade_enabled': auto_grade_enabled})
+        block.runtime.publish = Mock()
+        return block
+
+    def test_default_block_is_not_scored(self):
+        """auto_grade_enabled defaults to False, so a new block adds nothing to the subsection"""
+        block = make_xblock('interactive_content_xblock', InteractiveContentXBlock)
+        self.assertFalse(block.auto_grade_enabled)
+        self.assertIs(block.has_score, False)
+
+    def test_auto_graded_block_is_scored(self):
+        self.assertIs(self.make(True).has_score, True)
+
+    def test_instance_follows_the_setting_both_ways(self):
+        block = self.make(False)
+        block.auto_grade_enabled = True
+        self.assertIs(block.has_score, True)
+        block.auto_grade_enabled = False
+        self.assertIs(block.has_score, False)
+
+    def test_class_level_read_stays_true(self):
+        """
+        grades.scores._block_types_possibly_scored() uses getattr(class, 'has_score').
+
+        A falsy value there would drop the block type from grading altogether,
+        including the blocks that do publish a grade.
+        """
+        self.assertIs(getattr(InteractiveContentXBlock, 'has_score', False), True)
+
+    def test_class_level_read_survives_platform_mixins(self):
+        """The runtime mixes platform classes in (XModuleMixin sets has_score = False); ours wins"""
+        class PlatformMixin:  # stands in for xmodule's XModuleMixin / LmsBlockMixin
+            has_score = False
+
+        mixed = type('InteractiveContentXBlockWithMixins', (InteractiveContentXBlock, PlatformMixin), {})
+        self.assertIs(getattr(mixed, 'has_score', False), True)
+
+        block = make_xblock('interactive_content_xblock', mixed, {'auto_grade_enabled': False})
+        self.assertIs(block.has_score, False)
+        block.auto_grade_enabled = True
+        self.assertIs(block.has_score, True)
+
+    def test_getattr_default_is_not_used_for_an_unscored_block(self):
+        """The platform's ``getattr(block, 'has_score', False)`` reads the value, not the default"""
+        self.assertIs(getattr(self.make(True), 'has_score', False), True)
+        self.assertIs(getattr(self.make(False), 'has_score', True), False)
+
+    def test_max_score_is_unchanged(self):
+        """The weight is still reported; the grades transformer only collects it for scored blocks"""
+        self.assertEqual(self.make(False).max_score(), 5)
+        self.assertEqual(self.make(True).max_score(), 5)
+
+    def test_unscored_block_publishes_no_grade(self):
+        block = self.make(False)
+        call_json_handler(block.save_interaction, {'answer': 'unsafe', 'correct': True})
+        self.assertEqual([c for c in block.runtime.publish.call_args_list if c.args[1] == 'grade'], [])
+
+    def test_scored_block_publishes_a_grade(self):
+        block = self.make(True)
+        call_json_handler(block.save_interaction, {'answer': 'unsafe', 'correct': True})
+        grades = [c.args[2] for c in block.runtime.publish.call_args_list if c.args[1] == 'grade']
+        self.assertEqual(grades, [{'value': 5.0, 'max_value': 5}])
+
+    def test_studio_save_switches_has_score(self):
+        """Saving the Studio form with auto-grade on/off flips has_score for the next block structure"""
+        block = self.make(False)
+        payload = {'display_name': 'x', 'html_content': '<div>x</div>', 'weight': 5}
+
+        self.assertEqual(call_json_handler(block.studio_submit, dict(payload, auto_grade_enabled=True))['result'],
+                         'success')
+        self.assertIs(block.has_score, True)
+
+        self.assertEqual(call_json_handler(block.studio_submit, dict(payload, auto_grade_enabled=False))['result'],
+                         'success')
+        self.assertIs(block.has_score, False)
+
+
 class TestCorrectAnswersFromImport(unittest.TestCase):
     """correct_answers held as a JSON string (a course import's OLX, Demo105 on Cloud) still grades (7 Dec 2026)."""
 

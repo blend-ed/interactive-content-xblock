@@ -17,6 +17,14 @@ Unreleased
 Fixed
 =====
 
+* **A block that is not auto-graded no longer holds back the grade.** The block
+  was always ``has_score = True`` but published a grade only with *Auto Grade
+  Enabled*, so with it off the block's weight counted in the subsection and
+  nothing could earn it, capping learners below full marks. ``has_score`` now
+  follows *Auto Grade Enabled* (true on the class, so the grades app still lists
+  the block type). **After deploying**, existing courses need block structures
+  rebuilt and grades recalculated; see "Scoring and the gradebook" in the README
+  and ``scripts/list_scored_courses.py`` to find the courses.
 * **Completion is recorded.** No learner was ever marked complete on this block.
   The author's setting ``completion_mode`` has the name Open edX reads as a
   block's completion mode, so ``CompletableXBlockMixin.emit_completion`` refused
