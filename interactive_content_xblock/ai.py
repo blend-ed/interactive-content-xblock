@@ -343,7 +343,7 @@ def call_llm(ai_config, messages):
     Send ``messages`` (or one prompt) to an OpenAI-compatible chat-completions endpoint.
 
     ``ai_config`` keys: ``api_url`` (required), ``api_key``, ``model``,
-    ``extra_headers`` (e.g. Portkey routing headers), ``timeout``,
+    ``extra_headers`` (extra request headers), ``timeout``,
     ``temperature``, ``max_tokens``.
 
     Returns the assistant message text. Raises AIGenerationError on any
