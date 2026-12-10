@@ -318,9 +318,10 @@ def parse_generation_response(text):
     completion = metadata.get('completion_mode')
     completion = completion if completion in ('on_submit', 'on_view', 'manual') else 'on_submit'
 
-    # The block is always scored (has_score=True) and the validated JS always
-    # calls submitInteraction with a `correct` boolean, so grade publication must
-    # be on for the earned score to reach the gradebook. This matches the Studio
+    # The block counts as scored only while auto_grade_enabled is on (has_score
+    # follows it), and the validated JS always calls submitInteraction with a
+    # `correct` boolean, so grade publication must be on for the earned score to
+    # reach the gradebook. This matches the Studio
     # UI's "None (JS controls grading)" state (auto-grade on + mode none); the
     # matching mode itself is derived from correct_answers in the grading form.
     # "grading": "none" (an exploration) is the one way it isn't.

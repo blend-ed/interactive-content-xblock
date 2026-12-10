@@ -152,6 +152,53 @@ This is independent of grading — a block can complete without producing a scor
 On-view and manual completion emit completion only (value ``1.0``) and never
 publish a grade. They are idempotent — completion is recorded once per learner.
 
+Scoring and the gradebook
+-------------------------
+
+A block counts as **scored** (Open edX ``has_score``) only while **Auto Grade
+Enabled** is on, because only then does it publish a grade. With auto-grading
+off the block is not scored: its **Weight** adds nothing to the subsection's
+possible points, so a learner can still reach full marks. Completion
+(``completion_mode``) is independent of this.
+
+Open edX reads ``has_score`` from the block structure, and keeps each learner's
+subsection grade as stored when it was last calculated. After you switch
+**Auto Grade Enabled** on a block that learners have already used, publish the
+course (this rebuilds the block structure) and then recalculate its grades::
+
+    ./manage.py lms compute_grades --courses <course-id>
+
+Upgrading to the release that introduced this (existing courses)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Before this release every block was scored whether or not it graded, so courses
+with blocks in graded subsections hold block structures and persisted grades
+that still include the unscored blocks. After deploying, run these once, in
+this order, from the platform checkout (Tutor: ``tutor <local|k8s> run lms ...``
+or ``exec lms ...``). Celery workers must be running for step 3.
+
+1. List the courses that need it (read-only). Copy ``scripts/list_scored_courses.py``
+   from this repository into the LMS container first (for example to
+   ``/tmp/list_scored_courses.py``)::
+
+    ./manage.py lms shell -c "exec(open('/tmp/list_scored_courses.py').read())"
+
+   The last line printed is the course ids, space separated. Courses not listed
+   are unaffected.
+
+2. Rebuild their block structures (``--force_update`` is needed, otherwise the
+   cached structure of an unedited course is kept)::
+
+    ./manage.py lms generate_course_blocks --courses <course-id> [<course-id> ...] --force_update
+
+3. Recalculate the persisted subsection and course grades::
+
+    ./manage.py lms compute_grades --courses <course-id> [<course-id> ...]
+
+``--all_courses`` works for both commands if you prefer not to list courses.
+Learner scores already stored for a block that is not auto-graded are kept but
+no longer count; they count again if auto-grading is switched back on.
+
 AI Content Generation (optional)
 --------------------------------
 
