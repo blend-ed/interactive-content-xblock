@@ -188,6 +188,47 @@ class TestInteractiveContentXBlock(unittest.TestCase):
         self.assertEqual(response['score'], 0.0)
         self.assertEqual(response['feedback_message'], 'Try again.')
 
+    def _graded(self, correct_answers, data, weight=10):
+        """Submit ``data`` to an auto-graded block with this key; returns (response, the published grade)."""
+        self.xblock.auto_grade_enabled = True
+        self.xblock.weight = weight
+        self.xblock.correct_answers = correct_answers
+        self.xblock.runtime.publish = Mock()
+        response = call_json_handler(self.xblock.save_interaction, data)
+        grades = [call.args[2]['value'] for call in self.xblock.runtime.publish.call_args_list
+                  if call.args[1] == 'grade']
+        return response, grades
+
+    def test_answer_key_wins_over_the_browsers_correct(self):
+        """A learner can't mark a wrong answer right by sending correct=True"""
+        for data in ({'answer': '5', 'correct': True}, {'correct': True}, {'answer': None, 'correct': True}):
+            response, grades = self._graded({'answer': '4', 'incorrect_feedback': 'Try again.'}, data)
+            self.assertFalse(response['is_correct'], data)
+            self.assertEqual(grades, [0.0], data)
+            self.assertEqual(response['feedback_message'], 'Try again.')
+
+    def test_right_answer_counts_whatever_the_browser_says(self):
+        """The key decides in the learner's favour too, a falsy key included"""
+        for key in ('4', 0):
+            response, grades = self._graded({'answer': key}, {'answer': key, 'correct': False})
+            self.assertTrue(response['is_correct'], key)
+            self.assertEqual(grades, [10.0], key)
+
+    def test_fields_key_wins_over_the_browsers_correct(self):
+        """Partial credit is worked out from the fields, not from correct=True"""
+        key = {'fields': {'width': '4', 'height': '2'}}
+        self.assertEqual(self._graded(key, {'width': '4', 'height': '9', 'correct': True})[1], [5.0])
+        self.assertEqual(self._graded(key, {'correct': True})[1], [0.0])
+        self.assertEqual(self._graded({'answer': '', **key}, {'answer': '', 'correct': True})[1], [0.0])
+
+    def test_feedback_texts_alone_are_no_key(self):
+        """Without a key the author's JavaScript still decides"""
+        response, grades = self._graded({'correct_feedback': 'Yes!'}, {'answer': 'x', 'correct': True})
+        self.assertTrue(response['is_correct'])
+        self.assertEqual(grades, [10.0])
+        self.assertEqual(response['feedback_message'], 'Yes!')
+        self.assertEqual(self._graded({'answer': ' '}, {'correct': True})[1], [10.0])
+
     def test_default_completion_mode(self):
         """Test completion config defaults"""
         self.assertEqual(self.xblock.completion_mode, 'on_submit')

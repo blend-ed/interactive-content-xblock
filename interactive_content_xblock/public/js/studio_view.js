@@ -144,8 +144,9 @@ function StudioView(runtime, element) {
     // ── Test Grading: client-side evaluation (mirrors _evaluate_response) ──
 
     function evaluateTestResponse(data, config, weight) {
-        // Path 1: JS-provided correct boolean
-        if ('correct' in data && typeof data.correct === 'boolean') {
+        // Path 1: JS-provided correct boolean, only where there is no answer key (as the server marks it)
+        var keyed = !!config && ('answer' in config || Object.keys(config.fields || {}).length > 0);
+        if (!keyed && 'correct' in data && typeof data.correct === 'boolean') {
             var isCorrect = data.correct;
             return {
                 isCorrect: isCorrect,

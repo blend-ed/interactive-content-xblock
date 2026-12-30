@@ -30,6 +30,12 @@ def normalize_correct_answers(value):
     return value
 
 
+def has_answer_key(correct_answers):
+    """Whether correct_answers holds something to mark an answer against, not only feedback texts."""
+    answer = correct_answers.get('answer')
+    return bool(correct_answers.get('fields')) or (answer is not None and str(answer).strip() != '')
+
+
 class CorrectAnswersField(JSONField):
     """A JSON field that always reads as a correct_answers dict (see ``normalize_correct_answers``)."""
 

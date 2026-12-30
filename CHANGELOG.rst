@@ -14,6 +14,18 @@ Change Log
 Unreleased
 **********
 
+Security
+========
+
+* **A graded block with an answer key is marked against the key.** A
+  ``correct`` in the submitted data used to win over the key, so any learner
+  could send ``correct: true`` and get full marks. It is now ignored when *Auto
+  Grade Enabled* is on and a Single Answer or Multiple Fields key is set. A block
+  whose script sends an answer that differs from its key is now marked wrong, so
+  check those with *Test Grading*. Blocks with no key ("None (JS controls
+  grading)") still take the script's word and can't be protected this way: give
+  them a key where the grade counts. The AI generator now prefers a key.
+
 Fixed
 =====
 
