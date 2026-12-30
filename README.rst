@@ -104,7 +104,7 @@ Auto-Grading
 
 There are two ways to grade interactions:
 
-**1. Author JavaScript provides correctness directly (recommended for most cases):**
+**1. Author JavaScript provides correctness directly (for practice, not for work that counts):**
 
 Include a ``correct`` boolean in the data passed to ``submitInteraction()``:
 
@@ -116,9 +116,12 @@ Include a ``correct`` boolean in the data passed to ``submitInteraction()``:
       timeSpent: 45
     });
 
-The XBlock uses this directly — no server-side config needed. If you've set feedback messages in Grading Configuration, they'll be shown automatically.
+With no answer key set, the XBlock uses this directly. The value comes from the learner's browser, so a learner can
+send ``correct: true`` whatever they chose: use server-side answer matching wherever the grade matters. If you've set feedback messages in Grading Configuration, they'll be shown automatically.
 
-**2. Server-side answer matching:**
+**2. Server-side answer matching (recommended for graded work):**
+
+The server marks the answer against the key, and ignores any ``correct`` in the data.
 
 Set "Auto Grade Enabled" to True and configure the Grading Configuration in Studio:
 

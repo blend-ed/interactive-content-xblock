@@ -76,12 +76,14 @@ platform shows its own Correct / Incorrect panel with the score and feedback, so
 of your own; small in-place cues (highlighting the chosen option, disabling buttons) are fine.
 
 Grade in exactly ONE of these ways, and say which in the JSON block's "grading":
-- "activity": your code decides. Send {answer: "<what they chose>", correct: true|false}. A boolean `correct`
-  always wins over any configured answer.
 - "answer": the platform compares one answer. Send {answer: "<value>"} with NO `correct` key, and put the right
   value in correct_answers.answer.
 - "fields": several inputs, partial credit. Send each field as a TOP-LEVEL key, {width: "4", height: "2"} (not
   nested), with NO `correct` key, and put the expected values in correct_answers.fields.
+- "activity": your code decides. Send {answer: "<what they chose>", correct: true|false}. The platform can't check
+  this, and the right answer is in the page's code: use it only when neither way above can hold the right answer
+  (an order of many items, a drawing). For graded work prefer "answer" or "fields", and don't put the right answer
+  or a comparison with it in your code, HTML or CSS.
 - "none": nothing to grade (an exploration or simulation). Call markComplete() once the learner has done enough,
   and set "completion_mode": "manual"; or set "completion_mode": "on_view" and call neither.
 Optional keys: feedback (a message that replaces the configured one), timeSpent (seconds since the code started).
@@ -95,7 +97,7 @@ Optional keys: feedback (a message that replaces the configured one), timeSpent 
   platform's styles or ids; never use ids such as feedback-display, interactive-content, author-css or author-js.
 - Usable with a keyboard: real <button> and <input> elements, visible focus, labels on inputs.
 
-## Example: graded by the activity
+## Example: graded by the platform
 ```html
 <div class="cr-quiz">
   <p class="cr-q">Which reply calms the customer down?</p>
@@ -122,15 +124,15 @@ options.forEach(function (button) {
     button.classList.add('cr-picked');
     submitInteraction({
       answer: button.textContent.trim(),
-      correct: button.getAttribute('data-i') === '0',
       timeSpent: Math.round((Date.now() - startTime) / 1000)
     });
   });
 });
 ```
 ```json
-{"display_name": "Pick the calming reply", "grading": "activity", "completion_mode": "on_submit",
- "correct_answers": {"correct_feedback": "Right: it acknowledges the problem and takes ownership.",
+{"display_name": "Pick the calming reply", "grading": "answer", "completion_mode": "on_submit",
+ "correct_answers": {"answer": "I understand. Let me look at your order now.",
+                     "correct_feedback": "Right: it acknowledges the problem and takes ownership.",
                      "incorrect_feedback": "Not quite: that reply pushes the problem back to the customer."}}
 ```
 
@@ -149,7 +151,7 @@ steps.forEach(function (step) {
 
 ## OUTPUT FORMAT
 Exactly four fenced blocks, in this order, and nothing else: ```html, ```css, ```js, ```json. The JSON block:
-{"display_name": "...", "grading": "activity" | "answer" | "fields" | "none",
+{"display_name": "...", "grading": "answer" | "fields" | "activity" | "none",
  "completion_mode": "on_submit" | "on_view" | "manual",
  "correct_answers": {"answer": "...", "fields": {"name": "value"}, "correct_feedback": "...", "incorrect_feedback": "..."}}
 Include only the correct_answers keys your grading uses. Valid JSON: no comments, no trailing commas.
@@ -315,6 +317,8 @@ def parse_generation_response(text):
         display_name = ''
     correct_answers = normalize_correct_answers(metadata.get('correct_answers'))
     grading = metadata.get('grading') if metadata.get('grading') in ('activity', 'answer', 'fields', 'none') else None
+    if grading == 'activity':  # the script decides: a key left beside it would be marked instead
+        correct_answers = {k: v for k, v in correct_answers.items() if k not in ('answer', 'fields')}
     completion = metadata.get('completion_mode')
     completion = completion if completion in ('on_submit', 'on_view', 'manual') else 'on_submit'
 

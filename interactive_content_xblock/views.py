@@ -11,7 +11,7 @@ from xblock.core import XBlock
 from web_fragments.fragment import Fragment
 
 from .ai import AIGenerationError, generate_content
-from .answers import normalize_correct_answers
+from .answers import has_answer_key, normalize_correct_answers
 try:
     # Older Open edX releases (Redwood and earlier) install a backported version of
     # importlib.resources: https://pypi.org/project/importlib-resources/
@@ -229,9 +229,14 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
     def _evaluate_response(self, data):
         """
         Evaluate the learner response and determine if it's correct.
+
+        A graded block with an answer key is marked here, against the key: a ``correct`` in the data is ignored,
+        because it comes from the learner's browser and anyone can send it. Only a block without a key (Studio's
+        "None (JS controls grading)") takes the author's JavaScript at its word.
         """
-        # If author's JavaScript provides a 'correct' field, use it directly
-        if 'correct' in data and isinstance(data['correct'], bool):
+        # If author's JavaScript provides a 'correct' field and there is no key to mark against, use it
+        keyed = self.auto_grade_enabled and has_answer_key(self.correct_answers)
+        if not keyed and 'correct' in data and isinstance(data['correct'], bool):
             is_correct = data['correct']
             score = self.weight if is_correct else 0.0
             feedback = data.get('feedback', '') or (
@@ -249,9 +254,11 @@ class InteractiveContentXBlockViewMixin(StudioEditableXBlockMixin):
             score = 0.0
             feedback = ""
 
-            # Simple evaluation - check if answer field matches
-            if 'answer' in data and 'answer' in self.correct_answers:
-                user_answer = str(data['answer']).strip().lower()
+            # Simple evaluation - check if answer field matches. An answer left out is a wrong one; with fields set
+            # too, they are what is marked then. A blank answer in the key is no key.
+            fields = self.correct_answers.get('fields')
+            if has_answer_key({'answer': self.correct_answers.get('answer')}) and ('answer' in data or not fields):
+                user_answer = str(data.get('answer', '')).strip().lower()
                 correct_answer = str(self.correct_answers['answer']).strip().lower()
                 is_correct = user_answer == correct_answer
 
